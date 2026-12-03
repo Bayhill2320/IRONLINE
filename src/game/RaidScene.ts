@@ -55,7 +55,7 @@ export class RaidScene extends Phaser.Scene {
   private rig!: Rig; private hm!: HealthMenu; private flinchT = 0; private throwAnim = 9; private doorT = 0; private reloadTotal = 1; private magDropped = true;
   private casings: { x: number; y: number; vx: number; vy: number; t: number; c: number; delay: number }[] = []; private roll = 0; private roofs: { inside: Rect }[] = [];
   private stream!: Streamer; private ground!: Ground; private grid!: SolidGrid<Solid>; private doorSolids: Solid[] = []; private lv = 0; private started = false;
-  private heliT = -1; private extractMsg = ''; private map!: MapScreen; private wild: Wildlife | null = null; private cueEl!: HTMLDivElement; private cuesL: { x: number; y: number; kind: string; t: number }[] = []; private heatT = 0; private hudParent!: HTMLElement; private inPlant: Plant | null = null; private flushed = new Set<Plant>();
+  private heliT = -1; private extracting = false; private extractMsg = ''; private map!: MapScreen; private wild: Wildlife | null = null; private cueEl!: HTMLDivElement; private cuesL: { x: number; y: number; kind: string; t: number }[] = []; private heatT = 0; private hudParent!: HTMLElement; private inPlant: Plant | null = null; private flushed = new Set<Plant>();
   private decals!: Phaser.GameObjects.Graphics; private doorG!: Phaser.GameObjects.Graphics; private fxg!: Phaser.GameObjects.Graphics; private smokeG!: Phaser.GameObjects.Graphics; private dbgG!: Phaser.GameObjects.Graphics;
   private particles: Particle[] = []; private tracers: { x0: number; y0: number; x1: number; y1: number; t: number; c: number }[] = [];
   private flash = 0;
@@ -71,7 +71,7 @@ export class RaidScene extends Phaser.Scene {
   private nades: Nade[] = []; private smokes: Smoke[] = [];
   private foes: Foe[] = []; private squads: Squad[] = []; private elapsed = 0; private left = RAID_SECONDS; private heat = 1;
   private shots = 0; private hitsDone = 0; private kills = 0; private extractT = 0; private over = false; private combat = false; private paused = false;
-  private poly: Pt[] = []; private circ: Pt[] = []; private hudDirty = true; private note = ''; private noteT = 0; private killedBy = 'Coalition rifleman · SV-47';
+  private poly: Pt[] = []; private circ: Pt[] = []; private nearPoly: Pt[] = []; private hudDirty = true; private note = ''; private noteT = 0; private killedBy = 'Coalition rifleman · SV-47';
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
 
   constructor() { super('raid'); }
@@ -100,7 +100,7 @@ export class RaidScene extends Phaser.Scene {
     this.weather = h.includes('rain') ? 'rain' : h.includes('fog') ? 'fog' : h.includes('clear') ? 'clear' : h.includes('overcast') ? 'overcast'
       : data.weather ?? (w < 0.45 ? 'overcast' : w < 0.65 ? 'clear' : w < 0.85 ? 'rain' : 'fog');
     this.cond = conditions(this.light, this.weather);
-    Object.assign(this, { foes: [], squads: [], particles: [], tracers: [], nades: [], smokes: [], roofs: [], lv: 0, started: false, heliT: -1, doorSolids: [], body: newBody(), elapsed: 0, left: RAID_SECONDS, heat: 1,
+    Object.assign(this, { foes: [], squads: [], particles: [], tracers: [], nades: [], smokes: [], roofs: [], lv: 0, started: false, heliT: -1, extracting: false, doorSolids: [], body: newBody(), elapsed: 0, left: RAID_SECONDS, heat: 1,
       shots: 0, hitsDone: 0, kills: 0, extractT: 0, over: false, combat: false, paused: false, stance: 'stand', lean: 0, ads: 0, adsToggled: false, stam: 1, vx: 0, vy: 0,
       torch: this.light === 'night', casings: [], flinchT: 0, throwAnim: 9, doorT: 0, roll: 0, magDropped: true, gi: 0, swapT: 0, hitFlash: 0, leanDir: 0, blind: 0, using: null, gHeld: -1, throwT: 0, nadeSel: 'frag' });
     this.loots = []; this.looting = null; this.searchT = -1;
@@ -115,6 +115,8 @@ export class RaidScene extends Phaser.Scene {
       for (const m of [...L.mats.filter((k) => k.startsWith('f_')), ...L.roofs]) this.load.image('mat_' + m, `${B}willamette/tiles/${m}.webp`);
       for (const [k, n] of Object.entries(L.treeKinds)) for (let i = 0; i < n; i++) this.load.image(`tr_${k}_${i}`, `${B}willamette/trees/${k}_${i}.png`);
       for (const [k, n] of Object.entries(L.plantKinds)) for (let i = 0; i < n; i++) this.load.image(`pl_${k}_${i}`, `${B}willamette/plants/${k}_${i}.png`);
+      for (const k of ['tarp', 'bedroll', 'firering', 'grave', 'blind', 'drone', 'bag', 'foxhole', 'sign', 'mailbox', 'bones', 'haybale', 'burned']) this.load.image(`pr_${k}`, `${B}willamette/props/${k}.png`);
+      for (let i = 0; i < 5; i++) for (const k of ['sedan', 'pickup']) this.load.image(`pr_${k}_${i}`, `${B}willamette/props/${k}_${i}.png`);
     });
     this.load.json('world', B + 'willamette/world.json');
     const sheet = { frameWidth: 160, frameHeight: 160 };
@@ -240,6 +242,7 @@ export class RaidScene extends Phaser.Scene {
   }
   /** Same, for sight: thin tree trunks stop bullets but don't hide what's behind them. */
   private nearSight(x: number, y: number, r: number) { return this.near(x, y, r).filter((s) => s.id !== 'tree'); }
+  private nearView(x: number, y: number, r: number) { return this.near(x, y, r).filter((s) => s.id !== 'tree' && s.m !== 'foliage'); }
   /** Which floor the player is on: 0 ground, 1 upstairs, -1 basement. */
   private changeLevel(to: number) { this.lv = to; this.rebuildSolids(true); this.say(to > 0 ? 'Upstairs' : to < 0 ? 'Below ground' : 'Ground floor'); sfxDoor(false); }
   private drawStatic() {
@@ -325,6 +328,8 @@ export class RaidScene extends Phaser.Scene {
     const lt0 = this.nearLoot(); if (lt0 && Math.hypot(this.x - lt0.x, this.y - lt0.y) < 1.0) return this.openLoot(lt0);
     const st = this.stairHere(); if (st) return this.changeLevel(st.to);
     const ex = this.L.extracts.find((e) => inRect(this.x, this.y, [e.r[0] - 3, e.r[1] - 3, e.r[2] + 3, e.r[3] + 3]));
+    const inEx = this.L.extracts.find((e) => inRect(this.x, this.y, e.r));
+    if (inEx && !this.extracting && !this.extractBlocked(inEx)) { this.extracting = true; this.extractT = 0; sfxClick(); this.say('Extracting · stay in the zone'); return; }
     if (ex && ex.rule === 'holdout' && this.heliT < 0) { this.heliT = ex.hold ?? 120; this.say('Helicopter called · hold the FOB'); this.enemiesHear(this.x, this.y, 200, 'shot'); this.raiseHeat(2); return; }
     for (const d of this.doors) {
       if (d.lv !== this.lv) continue; const [mx, my] = this.doorMid(d), dd = Math.hypot(this.x - mx, this.y - my); if (dd < bd) { bd = dd; best = d; } }
@@ -342,11 +347,13 @@ export class RaidScene extends Phaser.Scene {
       for (let i = 0; i < n * 30 && out.length < n; i++) { const x = 20 + r() * (L.w - 40), y = 20 + r() * (L.h - 40); if (want.includes(this.ground.mat(x, y))) out.push([x, y]); }
       return out;
     };
-    const bramble = L.plants.filter((p) => L.plantNames[p[0]] === 'bramble'), brush: [number, number][] = [];
-    for (let i = 0; i < 14 && bramble.length; i++) { const p = bramble[Math.floor(r() * bramble.length)]; brush.push([p[1] / 10 + 2, p[2] / 10 + 2]); }
+    const bramble = (L.plants as [number, number, number, number][]).filter((p) => L.plantNames[p[0]] === 'bramble'), brush: [number, number][] = [];
+    for (let i = 0; i < 24 && bramble.length; i++) { const p = bramble[Math.floor(r() * bramble.length)]; brush.push([p[1] / 10 + 2, p[2] / 10 + 2]); }
+    const k = L.wildlife ?? 1, n = (x: number) => Math.round(x * k);
     return new Wildlife(this, L.w, L.h, (x, y) => !this.ground.blocked(x, y), r, {
-      open: pick(['stubble', 'plowed', 'cured', 'pasture'], 26), river: [[182, 255], [115, 450], [183, 690], [110, 880], [165, 175]].filter(() => r() < 0.8) as [number, number][],
-      brush, town: [[700, 455], [860, 610], [1255, 200], [300, 662]],
+      open: pick(['stubble', 'plowed', 'cured', 'pasture'], n(40)), river: [[182, 255], [115, 450], [183, 690], [110, 880], [165, 175]].filter(() => r() < 0.8 * k) as [number, number][],
+      brush: brush.slice(0, n(20)), town: [[700, 455], [860, 610], [1255, 200], [300, 662]].slice(0, Math.max(1, n(4))) as [number, number][],
+      rabbits: pick(['tall', 'cured', 'pasture', 'leaf'], n(60)),
     });
   }
   /** A sound you heard: an arrow at the screen edge if it's off screen, a ring on the map for gunfire and booms. */
@@ -569,6 +576,7 @@ export class RaidScene extends Phaser.Scene {
   // ------------------------------------------------------------------ damage to you
   private takeHit(dmg: number, by: string, blast = false) {
     const zone = hitZone(this.rand());
+    if (this.extracting) { this.extracting = false; this.extractT = 0; this.say('Extraction interrupted'); }
     this.hitFlash = Math.min(0.8, this.hitFlash + 0.55); this.cameras.main.shake(140, 0.006 * settings.shake);
     sfxFlesh(); this.cancelMed('Treatment interrupted'); this.hm.interrupt(); this.flinchT = 0.2; this.roll -= 0.12;
     const ac = this.kit.equip.armor ? item(this.kit.equip.armor.id).armor!.cls : 0, hc = this.kit.equip.helmet ? item(this.kit.equip.helmet.id).armor!.cls : 0;
@@ -787,7 +795,9 @@ export class RaidScene extends Phaser.Scene {
     if (this.heliT > 0) { this.heliT -= dt; if (this.heliT <= 0) { this.heliT = 0; this.say('Helicopter is down at the FOB pad'); } }
     const ex = L.extracts.map((e) => ({ e, d: Math.hypot(Math.max(e.r[0] - this.x, 0, this.x - e.r[2]), Math.max(e.r[1] - this.y, 0, this.y - e.r[3])) })).sort((a, c) => a.d - c.d)[0];
     const why = this.extractBlocked(ex.e);
-    if (ex.d === 0 && !why) {
+    if (ex.d > 0 || why) this.extracting = false;                                        // stepping out cancels
+    if (ex.d === 0 && !why && !this.extracting) this.hud.objective(true, ex.e.name, 'F · Extract', 0);
+    else if (ex.d === 0 && !why) {
       this.extractT += dt; this.hud.objective(true, ex.e.name, (8 - this.extractT).toFixed(1), this.extractT / 8);
       if (this.extractT >= 8) { this.payExtract(ex.e); this.lastExtract = ex.e.name; return this.end('extracted'); }
     } else {
@@ -808,7 +818,7 @@ export class RaidScene extends Phaser.Scene {
         if (e.kind === 'bark') { sfxBark(d, pan); this.cue(e.x, e.y, 'dog'); this.enemiesHear(e.x, e.y, 35, 'step'); }
         if (e.kind === 'bolt') this.cue(e.x, e.y, 'deer');
       }
-      this.wild.draw((x, y) => pointInPoly(x, y, this.poly) || pointInPoly(x, y, this.circ), this.elapsed);
+      this.wild.draw((x, y) => this.canSeePt(x, y), this.elapsed, this.x, this.y, dt);
     }
     this.drawCues();
     if (Math.floor(this.elapsed * 2) !== Math.floor((this.elapsed - dt) * 2)) this.map.reveal(this.x, this.y, Math.max(25, Math.min(60, this.cond.range * 1.4)));
@@ -866,7 +876,7 @@ export class RaidScene extends Phaser.Scene {
         if (Math.abs(a.x - this.x) > 170 || Math.abs(a.y - this.y) > 170) { f.s.setAlpha(0); continue; }   // far away: asleep until you get closer
         const w = this.aiWorld(a.x, a.y);
         // you can see them if they're in your view (drawn above roofs if they're inside a building you're looking into)
-        const visible = pointInPoly(a.x, a.y, this.poly) || pointInPoly(a.x, a.y, this.circ);
+        const visible = this.canSeePt(a.x, a.y);
         f.vis += ((visible ? 1 : 0) - f.vis) * Math.min(1, dt * 10);
         const inB = this.roofs.findIndex((r) => inRect(a.x, a.y, r.inside));
         f.s.setAlpha(f.vis).setDepth(inB >= 0 && visible && !inRect(this.x, this.y, this.roofs[inB].inside) ? 21 : 10);
@@ -937,6 +947,7 @@ export class RaidScene extends Phaser.Scene {
       }
     }
   }
+  private canSeePt(x: number, y: number) { return pointInPoly(x, y, this.poly) || pointInPoly(x, y, this.circ) || pointInPoly(x, y, this.nearPoly); }
   private lastShot = -9;
   /** Why you can't leave by this exit right now (null = you can). */
   private extractBlocked(e: Extract): string | null {
@@ -981,15 +992,17 @@ export class RaidScene extends Phaser.Scene {
   private drawLight(vx0: number, vy0: number) {
     const c = this.cond, half = (this.ads > 0.5 ? 38 : 55) * D2R, soft = 14 * D2R, torch = this.torch && c.torch > 0;
     const beamRange = this.light === 'night' ? 24 : 16, beamHalf = 20 * D2R, reach = Math.max(c.range, beamRange) + 2;
-    const sol = this.nearSight(vx0, vy0, reach), sm = this.smokes.length > 0;
+    const sol = this.nearView(vx0, vy0, reach), sm = this.smokes.length > 0;
     const smoke = (a: number, r: number) => (sm ? Math.min(r, smokeRange(this.smokes, vx0, vy0, a)) : r);
     const range = (a: number) => smoke(a, torch && Math.abs(wrapAngle(a - this.facing)) < beamHalf ? Math.max(c.range, beamRange) : c.range);
     this.poly = visibility(sol, vx0, vy0, this.facing, half, range, 150);
-    this.circ = circleVisibility(sol, vx0, vy0, 1.5, 40);
+    this.circ = circleVisibility(sol, vx0, vy0, 3, 48);                                   // always see ~3 m around you
+    this.nearPoly = visibility(sol, vx0, vy0, this.facing, 100 * D2R, () => Math.min(c.range, 6.5), 90);   // peripheral vision close in
     const L = this.lit; L.begin();
     const wide = visibility(sol, vx0, vy0, this.facing, half + soft, (a) => smoke(a, c.range), 170).slice(1);
     L.cone(vx0, vy0, wide, Math.round(170 * soft / (2 * (half + soft))) + 2, c.range);
-    L.pool(vx0, vy0, circleVisibility(sol, vx0, vy0, 2.2, 40), this.light === 'night' ? 0x101418 : 0x2a2a2a);
+    L.cone(vx0, vy0, this.nearPoly.slice(1), 14, 6.5, 0.85);
+    L.ring(vx0, vy0, this.circ, this.light === 'night' ? 0.6 : 0.85);
     if (torch) L.beam(vx0, vy0, visibility(sol, vx0, vy0, this.facing, beamHalf, (a) => smoke(a, beamRange), 60).slice(1), beamRange, this.light === 'night' ? 1 : 0.6);
     if (this.flash > 0) L.pool(vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, circleVisibility(sol, vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, 4, 32), this.gun.def.suppressed ? 0x302a20 : 0x806a48);
     L.end();

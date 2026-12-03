@@ -24,6 +24,15 @@ export interface Profile {
   mail: string[];
 }
 
+/** The free kit the quartermaster hands you when you've lost every gun you own. */
+export function starterKit(): Kit {
+  const k = emptyKit();
+  equip(k, 'primary', mk('hx4_worn')); equip(k, 'pistol', mk('p19')); equip(k, 'rig', mk('rig_light')); equip(k, 'helmet', mk('h_beanie'));
+  add(k, mk('a556', 90)); add(k, mk('a9', 30)); add(k, mk('bandage', 3)); add(k, mk('tourniquet', 1)); add(k, mk('painkillers', 4));
+  return k;
+}
+const isGun = (s: Stack | null | undefined) => !!s && item(s.id).cat === 'weapon';
+
 export function newProfile(): Profile {
   const k = emptyKit();
   equip(k, 'primary', mk('hx4_worn')); equip(k, 'pistol', mk('p19')); equip(k, 'rig', mk('rig_light')); equip(k, 'helmet', mk('h_beanie'));
@@ -91,6 +100,11 @@ export function settle(p: Profile, start: Kit, end: Kit, r: RaidOutcome, risk: R
           p.insured.push({ s: { ...s, ins: undefined, found: false }, back: p.raids + (s.ins === 'premium' ? 1 : 2), lossChance: s.ins === 'premium' ? 0 : 0.1 });
           st.insuredLost.push(s);
         }
+      }
+      // lost every gun you own (none in the stash, none coming back from insurance)? the quartermaster issues a free starter kit
+      if (!p.stash.some(isGun) && !p.insured.some((x) => isGun(x.s))) {
+        const sk = starterKit(); sk.secure = keep.secure; p.kit = sk;
+        st.notes.push('You lost everything. The quartermaster issued a starter kit: worn HX-4, P19, light rig, ammo and basic meds.');
       }
     }
   }

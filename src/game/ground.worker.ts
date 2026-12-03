@@ -4,12 +4,12 @@
 // tile. Every 8 m the tile is shifted by a random offset (also dithered at the seams) so big fields never visibly repeat.
 /// <reference lib="webworker" />
 export {};
-type Init = { type: 'init'; base: string; splat: string; mats: string[]; tile: number; res: number; w: number; h: number; ppm: number };
+type Init = { type: 'init'; base: string; splat: string; mats: string[]; tile: number; res: number; w: number; h: number; ppm: number; soft?: number[] };
 type Req = { type: 'chunk'; id: string; cx: number; cy: number; size: number };
 let mats: Uint32Array[] = []; let splat!: Uint8Array; let SW = 0, SH = 0, TILE = 576, CELL = 48, PPM = 96;
 const N = 256; let noiseA!: Float32Array, noiseB!: Float32Array, noiseC!: Float32Array;
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16 - 0.5);
-const queue: Req[] = []; let ready = false;
+const queue: Req[] = []; let ready = false; let soft: number[] = [];
 
 function hash(x: number, y: number, s: number) { let h = (x * 374761393 + y * 668265263 + s * 2147483647) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
 function smoothNoise(seed: number, cell: number) {
@@ -31,7 +31,7 @@ async function pixels(url: string, w?: number): Promise<{ data: Uint8ClampedArra
 }
 
 async function init(m: Init) {
-  TILE = m.tile; PPM = m.ppm; CELL = Math.round(m.res * m.ppm);
+  TILE = m.tile; PPM = m.ppm; CELL = Math.round(m.res * m.ppm); soft = m.soft ?? [];
   noiseA = smoothNoise(1, 32); noiseB = smoothNoise(2, 32); noiseC = smoothNoise(3, 16);
   const sp = await pixels(m.base + m.splat); SW = sp.w; SH = sp.h; splat = new Uint8Array(SW * SH);
   for (let i = 0; i < SW * SH; i++) splat[i] = sp.data[i * 4];
@@ -53,7 +53,9 @@ function draw(r: Req) {
       cxl = cxl < 0 ? 0 : cxl >= SW ? SW - 1 : cxl; cyl = cyl < 0 ? 0 : cyl >= SH ? SH - 1 : cyl;
       let v = splat[cyl * SW + cxl];
       if (!(v & 0x80)) {
-        let qx = Math.floor((wx + jx) / CELL), qy = Math.floor((wy + jy) / CELL);
+        // natural ground blends wide and soft, roads and pavements stay tighter
+        const k = soft[v & 0x7f] ?? 0.6;
+        let qx = Math.floor((wx + jx * k) / CELL), qy = Math.floor((wy + jy * k) / CELL);
         qx = qx < 0 ? 0 : qx >= SW ? SW - 1 : qx; qy = qy < 0 ? 0 : qy >= SH ? SH - 1 : qy;
         const q = splat[qy * SW + qx]; if (!(q & 0x80)) v = q;
       }
@@ -65,7 +67,12 @@ function draw(r: Req) {
       let c = mat[ty * T + tx];
       // broad light and colour drift across the land (±7 %), none indoors
       if (!(v & 0x80)) {
-        const k = 0.93 + nz(noiseC, wx >> 7, wy >> 7) * 0.14;
+        // gentle rises and hollows: light the land from the upper left using the slope of a broad height field
+        const hx = wx >> 8, hy = wy >> 8, fx = (wx & 255) / 256, fy = (wy & 255) / 256;
+        const h = (i: number, j: number) => nz(noiseB, i, j);
+        const H = (i: number, j: number) => (h(i, j) * (1 - fx) + h(i + 1, j) * fx) * (1 - fy) + (h(i, j + 1) * (1 - fx) + h(i + 1, j + 1) * fx) * fy;
+        const slope = (H(hx - 1, hy) - H(hx + 1, hy)) * 0.9 + (H(hx, hy - 1) - H(hx, hy + 1)) * 1.1;
+        const k = (0.93 + nz(noiseC, wx >> 7, wy >> 7) * 0.14) * (1 + slope * 0.55);
         const R = Math.min(255, (c & 0xff) * k), G = Math.min(255, ((c >> 8) & 0xff) * k), B = Math.min(255, ((c >> 16) & 0xff) * k * 0.98);
         c = (0xff << 24) | (B << 16) | (G << 8) | R;
       }

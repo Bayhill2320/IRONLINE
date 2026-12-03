@@ -4,7 +4,8 @@ export const ZONES: Zone[] = ['head', 'thorax', 'stomach', 'larm', 'rarm', 'lleg
 export const ZONE_HP: Record<Zone, number> = { head: 35, thorax: 85, stomach: 70, larm: 60, rarm: 60, lleg: 65, rleg: 65 };
 export const LIMBS: Zone[] = ['larm', 'rarm', 'lleg', 'rleg'];
 /** Blood lost per second, in percent of your blood. Light ≈ 5 min to empty, heavy ≈ 75 s. */
-export const BLEED = { light: 0.33, heavy: 1.3 };
+// % of blood lost per second. Halved in 0.6: alone and hit, you need time to get to cover and patch up.
+export const BLEED = { light: 0.17, heavy: 0.7 };
 
 export interface Bleed { zone: Zone; heavy: boolean }
 export interface Body {
@@ -42,7 +43,7 @@ export function damage(b: Body, zone: Zone, dmg: number, rand: () => number, o: 
   }
   if (LIMBS.includes(zone) && rand() < (o.fracture ?? (dmg > 30 ? 0.15 : 0.04)) && !b.fractures.includes(zone)) b.fractures.push(zone);
   b.pain = Math.min(1, b.pain + dmg / 90);
-  b.blood = Math.max(0, b.blood - dmg * 0.12);          // every wound costs some blood
+  b.blood = Math.max(0, b.blood - dmg * 0.07);          // every wound costs some blood
   check(b);
 }
 function check(b: Body) { if (b.hp.head <= 0 || b.hp.thorax <= 0 || b.blood <= 0) b.dead = true; }

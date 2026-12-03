@@ -13,11 +13,11 @@ describe('body', () => {
   it('head or chest at zero is death', () => {
     const b = newBody(); damage(b, 'head', 40, never); expect(b.dead).toBe(true);
   });
-  it('bleeds drain blood; a heavy bleed kills within a couple of minutes if left alone', () => {
+  it('bleeds drain blood; a heavy bleed kills within a few minutes if left alone (slowed in 0.6)', () => {
     const b = newBody(); damage(b, 'thorax', 40, always);
     expect(b.bleeds[0].heavy).toBe(true);
-    tick(b, 10); expect(b.blood).toBeLessThan(90); expect(b.dead).toBe(false);
-    for (let t = 0; t < 150 && !b.dead; t += 0.5) tick(b, 0.5);
+    tick(b, 10); expect(b.blood).toBeLessThan(92); expect(b.dead).toBe(false);
+    for (let t = 0; t < 300 && !b.dead; t += 0.5) tick(b, 0.5);
     expect(b.dead).toBe(true); expect(b.blood).toBe(0);
   });
   it('blood slowly recovers once bleeding stops', () => {

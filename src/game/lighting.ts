@@ -72,6 +72,11 @@ export class Lighting {
     });
   }
 
+  /** The ~3 m awareness bubble: nearly as bright as the cone at your feet, fading to the outside level at its edge. */
+  ring(x: number, y: number, pts: Pt[], k = 0.85) {
+    const add = over(this.c.inside, this.c.outside, k), closed = pts.concat([pts[0]]);
+    this.fan(x, y, closed, add, (_i, d) => scale(add, Math.max(0, 1 - Math.pow(d / 3.2, 2.2))));
+  }
   /** A round pool of light (awareness bubble, muzzle flash), brightest in the middle. */
   pool(x: number, y: number, pts: Pt[], colour: number) {
     const closed = pts.concat([pts[0]]);

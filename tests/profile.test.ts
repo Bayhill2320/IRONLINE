@@ -80,3 +80,19 @@ describe('profile and raids', () => {
     expect(importSave(exportSave(p)).bank).toBe(1234);
   });
 });
+
+import { describe as d2, it as i2, expect as e2 } from 'vitest';
+import { newProfile as np2, settle as st2 } from '../src/sim/profile';
+import { clone as cl2 } from '../src/sim/inventory';
+d2('starter kit', () => {
+  i2('losing every gun on an ALL IN death issues a starter kit', () => {
+    const p = np2(); p.stash = p.stash.map(() => null); const start = cl2(p.kit);
+    const s = st2(p, start, cl2(p.kit), { outcome: 'kia', kills: 0, place: 'x', time: 1 }, 'allin');
+    e2(p.kit.equip.primary?.id).toBe('hx4_worn'); e2(s.notes.join(' ')).toMatch(/starter kit/);
+  });
+  i2('no starter kit while a gun waits in the stash', () => {
+    const p = np2(); p.stash[5] = { id: 'p19', n: 1, uid: 'x1' } as never; const start = cl2(p.kit);
+    st2(p, start, cl2(p.kit), { outcome: 'kia', kills: 0, place: 'x', time: 1 }, 'allin');
+    e2(p.kit.equip.primary).toBeUndefined();
+  });
+});

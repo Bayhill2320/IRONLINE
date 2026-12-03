@@ -21,7 +21,15 @@ export interface WorldData {
   stairs: Stair[]; trees: Tree[]; objects: Obj[]; zones: { name: string; area: string; rect: Rect }[];
   loot: { name: string; kind: string; x: number; y: number; lv?: number; b?: string }[];
   extracts: Extract[]; spawns: [number, number][]; squads: SquadDef[]; treeKinds: Record<string, number>;
-  plants: [number, number, number, number][]; plantKinds: Record<string, number>; plantNames: string[];
+  plants: [number, number, number, number][] | string; plantKinds: Record<string, number>; plantNames: string[]; wildlife?: number; soft?: Record<string, number>;
+}
+
+/** Plants ship as base64 int16 quads (kind, x×10, y×10, radius×10) to keep the map file small. */
+export function unpackPlants(b64: string): [number, number, number, number][] {
+  const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  const a = new Int16Array(u8.buffer), out: [number, number, number, number][] = [];
+  for (let i = 0; i < a.length; i += 4) out.push([a[i], a[i + 1], a[i + 2], a[i + 3]]);
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ spatial grid
@@ -75,24 +83,26 @@ const PROP_COL: Record<string, [number, number]> = { F: [0x5b4a3a, 0x2a2018], X:
 
 /** A plant near you: it sways when pushed and hides whoever is in it. */
 export interface Plant { k: string; x: number; y: number; r: number; img: Phaser.GameObjects.Image; rot: number; sc: number; wob: number; vel: number; touched: boolean }
-const PLANT_BASE: Record<string, number> = { bush: 1.0, bramble: 1.6, fern: 0.55, weeds: 0.6, sapling: 1.2, snag: 0.7 };
+const PLANT_BASE: Record<string, number> = { bush: 1.0, bramble: 1.6, fern: 0.55, weeds: 0.6, sapling: 1.2, snag: 0.7, grass: 0.8, wheat: 0.75 };
 /** How a plant slows you and hides you (standing / crouched / prone use different shares of it). */
 export const PLANT: Record<string, { slow: number; hide: number; tall: boolean }> = {
-  bramble: { slow: 0.6, hide: 0.9, tall: true }, bush: { slow: 0.8, hide: 0.75, tall: true }, sapling: { slow: 0.85, hide: 0.5, tall: true },
+  bramble: { slow: 0.6, hide: 0.9, tall: true }, bush: { slow: 0.95, hide: 0.65, tall: true }, sapling: { slow: 0.97, hide: 0.45, tall: true },
+  grass: { slow: 1, hide: 0.6, tall: true }, wheat: { slow: 1, hide: 0.55, tall: true },
   weeds: { slow: 0.95, hide: 0.55, tall: false }, fern: { slow: 0.95, hide: 0.45, tall: false }, snag: { slow: 1, hide: 0.1, tall: false },
 };
 interface BLive { g: Phaser.GameObjects.Graphics; roof: Phaser.GameObjects.TileSprite | null; edge: Phaser.GameObjects.Graphics | null; up: Phaser.GameObjects.Container | null }
 
 export class Streamer {
-  private worker: Worker; private chunks = new Map<string, { img: Phaser.GameObjects.Image | null; used: number }>(); private pending = new Set<string>();
+  private worker: Worker; private chunks = new Map<string, { img: Phaser.GameObjects.Image | null; used: number; key?: string }>(); private gen = 0; private pending = new Set<string>();
   private trees: Map<number, Tree[]> = new Map(); private liveTrees = new Map<Tree, Phaser.GameObjects.Image>(); private shadows = new Map<Tree, Phaser.GameObjects.Image>();
-  private objs: Map<number, Obj[]> = new Map(); private liveObj = new Map<number, Phaser.GameObjects.Graphics>();
+  private objs: Map<number, Obj[]> = new Map(); private liveObj = new Map<number, { g: Phaser.GameObjects.Graphics; imgs: Phaser.GameObjects.Image[] }>();
   private liveB = new Map<Building, BLive>(); private walls = new Map<Building, Collider[]>();
   private plants: Map<number, [number, number, number, number][]> = new Map(); private livePlants = new Map<[number, number, number, number], Plant>();
-  frame = 0; ready = false; onReady?: () => void;
+  frame = 0; ready = false; onReady?: () => void; density = 1; wind = 0; private windT = 0; private gust = 0;
   constructor(private s: Phaser.Scene, private W: WorldData, private ground: Ground, base: string) {
     const B = 32, key = (x: number, y: number) => Math.floor(y / B) * 1000 + Math.floor(x / B);
     for (const t of W.trees) { const k = key(t.x, t.y); let a = this.trees.get(k); if (!a) this.trees.set(k, (a = [])); a.push(t); }
+    if (typeof W.plants === 'string') W.plants = unpackPlants(W.plants);
     for (const p of W.plants) { const k = key(p[1] / 10, p[2] / 10); let a = this.plants.get(k); if (!a) this.plants.set(k, (a = [])); a.push(p); }
     for (const o of W.objects) { const k = key(o.x, o.y); let a = this.objs.get(k); if (!a) this.objs.set(k, (a = [])); a.push(o); }
     for (const b of W.buildings) {
@@ -105,16 +115,20 @@ export class Streamer {
       if (m.type === 'ready') { this.ground.splat = m.splat; this.ready = true; this.onReady?.(); return; }
       if (m.type === 'chunk') {
         this.pending.delete(m.id); const c = this.chunks.get(m.id); if (!c) { (m.bmp as ImageBitmap).close(); return; }
-        const tk = 'gc_' + m.id; if (this.s.textures.exists(tk)) this.s.textures.remove(tk);
-        this.s.textures.addImage(tk, m.bmp as unknown as HTMLImageElement);
+        if (c.img) { c.img.destroy(); if (c.key) this.s.textures.remove(c.key); }
+        // a fresh texture name every time: reusing a name after removing it can show a stale picture from the GPU cache
+        const tk = `gc_${m.id}_${++this.gen}`, bmp = m.bmp as ImageBitmap;
+        // upload through a canvas: some browsers ignore WebGL's flip setting for ImageBitmaps, which drew chunks upside down
+        const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height; cv.getContext('2d')!.drawImage(bmp, 0, 0); bmp.close();
+        this.s.textures.addCanvas(tk, cv); c.key = tk;
         const [cx, cy] = m.id.split('_').map(Number); c.img = this.s.add.image(cx * CH, cy * CH, tk).setOrigin(0).setDepth(0);
       }
     };
-    this.worker.postMessage({ type: 'init', base, splat: W.splat, mats: W.mats, tile: W.tile, res: W.res, w: W.w, h: W.h, ppm: PPM });
+    this.worker.postMessage({ type: 'init', base, splat: W.splat, mats: W.mats, tile: W.tile, res: W.res, w: W.w, h: W.h, ppm: PPM, soft: W.mats.map((m) => W.soft?.[m] ?? 0.6) });
   }
   destroy() {
     this.worker.terminate();
-    for (const [id, c] of this.chunks) { c.img?.destroy(); if (this.s.textures.exists('gc_' + id)) this.s.textures.remove('gc_' + id); }
+    for (const c of this.chunks.values()) { c.img?.destroy(); if (c.key && this.s.textures.exists(c.key)) this.s.textures.remove(c.key); }
   }
 
   /** Keep what's around the camera (cx, cy in metres; view half-size hw, hh) alive; let the rest go. */
@@ -138,12 +152,12 @@ export class Streamer {
     }
     if (this.chunks.size > 90) {
       const old = [...this.chunks.entries()].filter(([id, c]) => c.used < this.frame - 30 && !this.pending.has(id)).sort((a, b) => a[1].used - b[1].used);
-      for (const [id, c] of old.slice(0, this.chunks.size - 70)) { c.img?.destroy(); if (this.s.textures.exists('gc_' + id)) this.s.textures.remove('gc_' + id); this.chunks.delete(id); }
+      for (const [id, c] of old.slice(0, this.chunks.size - 70)) { c.img?.destroy(); if (c.key && this.s.textures.exists(c.key)) this.s.textures.remove(c.key); this.chunks.delete(id); }
     }
     if (this.frame % 10 === 5) this.streamPlants(px, py);
     if (this.frame % 10 === 0) { this.streamTrees(px, py); this.streamObjects(px, py); this.streamBuildings(px, py); }
     // crowns fade when you're under them, roofs when you're inside
-    for (const [t, img] of this.liveTrees) if (t.k !== 'vine') img.setAlpha(Phaser.Math.Linear(img.alpha, Math.hypot(px - t.x, py - t.y) < t.r * 0.9 ? 0.25 : 0.96, 0.15));
+    for (const [t, img] of this.liveTrees) if (t.k !== 'vine') img.setRotation(((t.x * 13 + t.y * 7) % 6.28) + Math.sin(this.windT * 0.9 + t.x) * 0.012 * (1 + this.wind * 2)).setAlpha(Phaser.Math.Linear(img.alpha, Math.hypot(px - t.x, py - t.y) < t.r * 0.9 ? 0.25 : 0.96, 0.15));
     for (const [b, L] of this.liveB) {
       const inside = px > b.bounds[0] && px < b.bounds[2] && py > b.bounds[1] && py < b.bounds[3];
       const a = inside || lv !== 0 ? 0 : 1;
@@ -175,6 +189,7 @@ export class Streamer {
   private streamPlants(px: number, py: number) {
     const keep = new Set<[number, number, number, number]>();
     this.near(this.plants, px, py, 40, (p) => {
+      if (this.density < 1 && ((p[1] * 73 + p[2] * 37) % 100) / 100 >= this.density) return;   // quality setting thins plants
       const x = p[1] / 10, y = p[2] / 10; if (Math.abs(x - px) > 40 || Math.abs(y - py) > 30) return; keep.add(p);
       if (this.livePlants.has(p)) return;
       const k = this.W.plantNames[p[0]], r = p[3] / 10, n = this.W.plantKinds[k] || 1, v = (p[1] * 7 + p[2] * 13) % n, rot = ((p[1] * 31 + p[2] * 17) % 628) / 100, sc = r / (PLANT_BASE[k] ?? 1);
@@ -210,12 +225,16 @@ export class Streamer {
   }
   /** Spring the plants you (or anyone at the given points) push through; see-through while you're inside. */
   animatePlants(dt: number, movers: [number, number, number][], px: number, py: number) {
+    // wind: a slow swell with gusts that roll across the valley
+    this.windT += dt; this.gust = Math.max(0, this.gust - dt * 0.4); if (Math.random() < dt * 0.08) this.gust = 0.6 + Math.random() * 0.6;
+    this.wind = 0.25 + 0.15 * Math.sin(this.windT * 0.5) + this.gust;
     for (const pl of this.livePlants.values()) {
+      const sway = Math.sin(this.windT * (2.2 + (pl.x % 1)) + pl.x * 0.35 + pl.y * 0.2) * this.wind * (pl.k === 'grass' || pl.k === 'wheat' ? 0.09 : 0.035);
       for (const [mx, my, sp] of movers) {
         if (Math.abs(mx - pl.x) < pl.r && Math.abs(my - pl.y) < pl.r && Math.hypot(mx - pl.x, my - pl.y) < pl.r && sp > 0.2) pl.vel += (Math.random() - 0.5) * sp * 9 * dt * 10;
       }
       pl.vel += (-pl.wob * 60 - pl.vel * 6) * dt; pl.wob += pl.vel * dt;
-      if (Math.abs(pl.wob) > 0.001 || pl.touched) pl.img.setRotation(pl.rot + pl.wob * 0.25).setScale(pl.sc * (1 - Math.abs(pl.wob) * 0.12), pl.sc * (1 + Math.abs(pl.wob) * 0.06));
+      pl.img.setRotation(pl.rot + pl.wob * 0.25 + sway).setScale(pl.sc * (1 - Math.abs(pl.wob) * 0.12), pl.sc * (1 + Math.abs(pl.wob) * 0.06));
       const inside = Math.hypot(px - pl.x, py - pl.y) < pl.r * 0.9 && PLANT[pl.k].tall;
       pl.img.setAlpha(Phaser.Math.Linear(pl.img.alpha, inside ? 0.5 : 1, 0.2));
     }
@@ -224,9 +243,19 @@ export class Streamer {
     const B = 32, want = new Set<number>();
     for (let by = Math.floor((py - 48) / B); by <= Math.floor((py + 48) / B); by++) for (let bx = Math.floor((px - 56) / B); bx <= Math.floor((px + 56) / B); bx++) {
       const k = by * 1000 + bx; if (!this.objs.has(k)) continue; want.add(k);
-      if (!this.liveObj.has(k)) { const g = this.s.add.graphics().setDepth(6); for (const o of this.objs.get(k)!) drawObj(g, o); this.liveObj.set(k, g); }
+      if (!this.liveObj.has(k)) {
+        const g = this.s.add.graphics().setDepth(6), imgs: Phaser.GameObjects.Image[] = [];
+        for (const o of this.objs.get(k)!) {
+          const key = spriteKey(o);
+          if (key && this.s.textures.exists(key)) {
+            const car = /sedan|pickup|burned/.test(o.k), turn = car && o.w > o.h ? 90 : 0;
+            imgs.push(this.s.add.image(o.x * PPM, o.y * PPM, key).setRotation(((o.rot + turn) * Math.PI) / 180).setDepth(o.k === 'foxhole' || o.k === 'grave' ? 5 : 7));
+          } else drawObj(g, o);
+        }
+        this.liveObj.set(k, { g, imgs });
+      }
     }
-    for (const [k, g] of this.liveObj) if (!want.has(k)) { g.destroy(); this.liveObj.delete(k); }
+    for (const [k, L] of this.liveObj) if (!want.has(k)) { L.g.destroy(); L.imgs.forEach((i) => i.destroy()); this.liveObj.delete(k); }
   }
   private streamBuildings(px: number, py: number) {
     for (const b of this.W.buildings) {
@@ -328,7 +357,14 @@ function drawProps(g: Phaser.GameObjects.Graphics, props: FloorData['props']) {
     g.fillStyle(0xffffff, 0.08).fillRect(X + 3, Y + 3, Wd - 6, 3);
   }
 }
+/** Story spots and vehicles drawn from baked sprites (lit and shadowed) instead of flat shapes. */
+export const PROP_SPRITES = ['tarp', 'bedroll', 'firering', 'grave', 'blind', 'drone', 'bag', 'foxhole', 'sign', 'mailbox', 'bones', 'haybale', 'burned', 'sedan', 'pickup'];
+export function spriteKey(o: Obj): string | null {
+  if (o.k === 'sedan' || o.k === 'pickup') return `pr_${o.k}_${Math.floor(Math.abs(o.x * 7 + o.y * 3)) % 5}`;
+  return PROP_SPRITES.includes(o.k) ? `pr_${o.k}` : null;
+}
 export function drawObj(g: Phaser.GameObjects.Graphics, o: Obj) {
+  if (o.k === 'cross') return;
   const X = o.x * PPM, Y = o.y * PPM, w = o.w * PPM, h = o.h * PPM, a = (o.rot * Math.PI) / 180;
   const box = (col: number, ww = w, hh = h, dx = 0, dy = 0, al = 1) => {
     const c = Math.cos(a), s = Math.sin(a), pts = [[-ww / 2 + dx, -hh / 2 + dy], [ww / 2 + dx, -hh / 2 + dy], [ww / 2 + dx, hh / 2 + dy], [-ww / 2 + dx, hh / 2 + dy]].map(([px, py]) => new Phaser.Math.Vector2(X + px * c - py * s, Y + px * s + py * c));
@@ -364,6 +400,23 @@ export function drawObj(g: Phaser.GameObjects.Graphics, o: Obj) {
     case 'overpass': box(0x8a8a86, w, 16, 0, -h / 2); box(0x8a8a86, w, 16, 0, h / 2); return;
     case 'clothesline': box(0xb4b0a4, w, 3); for (let i = 0; i < 3; i++) box(0xa8a69c, 50, 70, -w / 3 + i * w / 3, 30); return;
     case 'canopy_gas': return;
+    case 'firering': g.fillStyle(0x2a2420, 1).fillCircle(X, Y, w / 2); g.lineStyle(10, 0x6e6a62, 1).strokeCircle(X, Y, w / 2); g.fillStyle(0x141210, 1).fillCircle(X, Y, w / 3.2); return;
+    case 'bedroll': box(0x4a5a3a); box(0x3a4a2c, w, h * 0.3, 0, -h * 0.35); return;
+    case 'tarp': box(0x000000, w + 10, h + 10, 8, 10, 0.25); box(0x3e5a4a, w, h, 0, 0, 0.92); box(0x2e4a3a, 4, h, 0, 0); return;
+    case 'blind': box(0x000000, w + 10, h + 10, 8, 10, 0.3); box(0x5a4a34); box(0x3e5236, w * 0.9, h * 0.9, 0, 0, 0.8); return;
+    case 'grave': box(0x4a3a2a); box(0x5a4632, w * 0.8, h * 0.85); return;
+    case 'cross': box(0xb8b0a0, w, 8); box(0xb8b0a0, 8, w * 1.4, 0, w * 0.2); return;
+    case 'drone': box(0x2a2c2a, w * 0.3, h * 0.3); box(0x3a3c3a, w, 10, 0, 0); box(0x3a3c3a, 10, h, 0, 0); g.fillStyle(0x1a1a1a, 0.5).fillCircle(X, Y, w * 0.7); return;
+    case 'debris': box(0x3a3c3a); return;
+    case 'bones': box(0xd8d0c0); box(0xd8d0c0, w * 0.3, h * 2, w * 0.2, 0); return;
+    case 'mailbox': box(0x000000, w + 6, h + 6, 4, 6, 0.3); box(0x6a6e72); box(0xb02a22, 4, h, w / 2, 0); return;
+    case 'bag': box(0x000000, w + 6, h + 6, 4, 6, 0.3); box(0x5a5a40); box(0x3e3e2c, w, h * 0.3, 0, -h * 0.25); return;
+    case 'foxhole': g.fillStyle(0x2a2018, 1).fillEllipse(X, Y, w, h); g.fillStyle(0x1a140e, 1).fillEllipse(X, Y, w * 0.7, h * 0.6); return;
+    case 'sign': box(0x000000, w + 6, h + 6, 4, 6, 0.3); box(0x2e5a3a); box(0xd8d4c8, w * 0.9, 3, 0, 0); return;
+    case 'burnmark': g.fillStyle(0x14120e, 0.45).fillEllipse(X, Y, w, h * 0.8); return;
+    case 'pole': g.fillStyle(0x000000, 0.3).fillCircle(X + 10, Y + 12, 12); g.fillStyle(0x5a4632, 1).fillCircle(X, Y, 13); g.fillStyle(0x3a2c1e, 1).fillCircle(X, Y, 6); box(0x4a3a28, 140, 10); g.lineStyle(1.5, 0x222222, 0.5).lineBetween(X - 70, Y - 2000, X - 70, Y + 2000); return;
+    case 'pivot': { const c = Math.cos(a), s2 = Math.sin(a); g.lineStyle(10, 0x8a8a86, 1).lineBetween(X, Y, X + c * w, Y + s2 * w); g.lineStyle(3, 0x5a5a58, 1).lineBetween(X, Y + 8, X + c * w, Y + s2 * w + 8);
+      for (let i = 0; i < w; i += 12 * PPM) g.fillStyle(0x2a2a2a, 1).fillCircle(X + c * i, Y + s2 * i, 26); return; }
   }
   if (o.k.startsWith('fence_')) {
     const x2 = (o.x2 ?? o.x) * PPM, y2 = (o.y2 ?? o.y) * PPM, L = Math.hypot(x2 - X, y2 - Y), n = Math.max(1, Math.floor(L / 230));
