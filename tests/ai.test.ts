@@ -77,3 +77,19 @@ describe('soldier behaviour', () => {
     expect(a.state).toBe('search');
   });
 });
+
+import { hostile } from '../src/game/factions';
+import { hear as hear2, makeAgent as mkA, makeSquad as mkS } from '../src/sim/ai';
+describe('factions and world reactions (0.6)', () => {
+  it('Militia are wary of you until provoked; Drifters and Coalition are hostile; factions fight each other', () => {
+    expect(hostile('militia', 'player')).toBe(false); expect(hostile('militia', 'player', true)).toBe(true);
+    expect(hostile('drifter', 'player')).toBe(true); expect(hostile('coalition', 'player')).toBe(true);
+    expect(hostile('militia', 'coalition')).toBe(true); expect(hostile('drifter', 'coalition')).toBe(true); expect(hostile('coalition', 'coalition')).toBe(false);
+  });
+  it('birds or a dog make a soldier look or wander over, never start a firefight', () => {
+    const nav = { walkable: () => true, nearest: (x: number, y: number) => [x, y] as [number, number], path: (_a: number, _b: number, x: number, y: number) => [[x, y]] as [number, number][] };
+    const w = { nav, solids: [], time: 0, rand: () => 0.1 };
+    const a = mkA('a', 's', 'point', 0, 0, 0), sq = mkS('s', [[0, 0]]);
+    hear2(a, sq, 20, 0, 'animal', w); expect(a.state).toBe('investigate'); expect(sq.alert).toBe(0); expect(sq.radio).toBeNull();
+  });
+});
