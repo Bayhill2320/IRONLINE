@@ -3,7 +3,7 @@ import { el, logo, particles } from './fx';
 import { MENU_TRACKS, playMusic, setMusicVolume, sfxClick } from '../audio';
 import { settings, saveSettings } from '../settings';
 
-export type MenuChoice = 'deploy' | 'intro';
+export type MenuChoice = 'deploy' | 'intro' | 'hub' | 'operator' | 'gunsmith' | 'traders';
 
 const RUMOURS = [
   '…convoy smoke on I-5 north of Marlow. Stay off the overpass.',
@@ -20,13 +20,13 @@ export function menu(root: HTMLElement, opts: { music: boolean }): Promise<MenuC
     const cv = el('canvas', 'fx') as HTMLCanvasElement;
     const lg = logo('static'); lg.classList.add('logo');
     const items: [string, string, boolean][] = [
-      ['CONTINUE', 'Marlow · Main Street · first playable slice', true], ['DEPLOY', '', true], ['OPERATOR', '', false],
-      ['GUNSMITH', '', false], ['TRADERS', '', false], ['SETTINGS', '', true]];
+      ['CONTINUE', 'Hub · stash, traders, insurance', true], ['DEPLOY', 'Marlow · Main Street', true], ['OPERATOR', '', true],
+      ['GUNSMITH', '', true], ['TRADERS', '', true], ['SETTINGS', '', true]];
     const nav = el('nav'); nav.setAttribute('aria-label', 'Main menu');
     nav.innerHTML = items.map(([n, h, on], i) => `<button type="button" data-i="${i}" class="${i === 0 ? 'sel' : ''}${on ? '' : ' off'}"><span class="tick"></span><span class="lbl">${n}${h ? `<span class="hint">${h}</span>` : ''}</span></button>`).join('');
     const toast = el('div', 'toast');
     const radio = el('div', 'radio', `<b>RADIO · 17:20</b><span>${RUMOURS[Math.floor(Math.random() * RUMOURS.length)]}</span>`);
-    const foot = el('div', 'foot', '<span>SOLO · SLOT 1</span><span>BUILD 0.1.0</span><span>↑↓ ENTER · ESC back</span>');
+    const foot = el('div', 'foot', '<span>SOLO · SLOT 1</span><span>BUILD 0.4.0</span><span>↑↓ ENTER · ESC back</span>');
     s.append(bg, el('div', 'shade'), cv, lg, nav, radio, foot, toast);
     root.append(s);
     const fx = particles(cv, { ash: 0.35, embers: 0 });
@@ -65,7 +65,7 @@ export function menu(root: HTMLElement, opts: { music: boolean }): Promise<MenuC
       const [n, , on] = items[i];
       if (!on) return say(`${n.charAt(0) + n.slice(1).toLowerCase()} isn't in this build yet.`);
       if (n === 'SETTINGS') return panel ? (panel.remove(), panel = null) : openSettings();
-      close('deploy');
+      close(n === 'CONTINUE' ? 'hub' : n === 'DEPLOY' ? 'deploy' : (n.toLowerCase() as MenuChoice));
     };
     btns.forEach((b, i) => { b.addEventListener('click', () => activate(i)); b.addEventListener('mouseenter', () => select(i)); });
     const key = (e: KeyboardEvent) => {

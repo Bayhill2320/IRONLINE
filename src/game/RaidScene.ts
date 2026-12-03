@@ -20,10 +20,21 @@ import { fragDamage, NADE, Nade, NadeKind, shielding, Smoke, smokeBlocks, smokeR
 import { Lighting } from './lighting';
 import { reloadFrame, Rig, UpperFrame } from './rig';
 import { HealthMenu, Procedure } from '../ui/health';
+import { composeSheets, layersFor, preloadLayers } from './wear';
+import { AMMO_FOR, item } from '../data/items';
+import { withMods } from '../data/weapons';
+import { LOOT_SPOTS } from '../data/lootspots';
+import { ALL, add as kitAdd, burden, clone, count as kitCount, Kit, mk, QUICK, Stack, take as kitTake } from '../sim/inventory';
+import { coalitionKit, LootKind, rollLoot } from '../sim/economy';
+import { Loot, move as invMove, quickMove, takeAll, toLoot } from '../sim/transfer';
+import type { Risk } from '../sim/profile';
 
 const PPM = 96, D2R = Math.PI / 180;
 const FWD = { stand: 40 * D2R, prone: 0 };          // the art faces 40° (standing) / 0° (prone)
 const RAID_SECONDS = 25 * 60;
+/** Chance a plate of this class stops a rifle round (by armour class). */
+const PLATE: Record<number, number> = { 0: 0, 2: 0.35, 3: 0.55, 4: 0.72, 5: 0.85, 6: 0.92 };
+const UNARMED = Gun.fromRounds({ ...WEAPONS.p19, name: 'UNARMED' }, 0).gun;
 
 interface Level {
   w: number; h: number; colliders: { r: Rect; m: Material; win?: number; tree?: number }[];
@@ -38,9 +49,9 @@ interface Level {
   squads: { id: string; members: [number, number, number][]; patrol: Pt[] }[];
   player: [number, number]; rack: [number, number];
 }
-export interface RaidResult { outcome: 'extracted' | 'kia' | 'mia' | 'quit'; place: string; time: number; shots: number; hits: number; kills: number; killedBy?: string; }
+export interface RaidResult { outcome: 'extracted' | 'kia' | 'mia' | 'quit'; place: string; time: number; shots: number; hits: number; kills: number; killedBy?: string; kit: Kit; extract?: string; fatal?: string; }
 interface Door { id: string; hx: number; hy: number; len: number; closed: number; open: number; ang: number; target: number; }
-interface Foe { a: Agent; s: Rig; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number; contact?: number; supp: number; flinch: number; throwT: number; px: number; py: number; vx: number; vy: number; dead: boolean }
+interface Foe { kit: ReturnType<typeof coalitionKit>; key: string; a: Agent; s: Rig; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number; contact?: number; supp: number; flinch: number; throwT: number; px: number; py: number; vx: number; vy: number; dead: boolean }
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; c: number; size: number; }
 
 export class RaidScene extends Phaser.Scene {
@@ -61,10 +72,11 @@ export class RaidScene extends Phaser.Scene {
   private x = 0; private y = 0; private vx = 0; private vy = 0; private facing = 0; private aim = 0;
   private stance: Stance = 'stand'; private stanceT = 0; private lean = 0; private leanDir = 0; private ads = 0; private adsToggled = false;
   private stam = 1; private stepAcc = 0; private lastRun = -9; private torch = false; private kick = 0;
-  private guns: Gun[] = []; private gi = 0; private swapT = 0; private trigger = false; private triggerWas = false;
+  private guns: (Gun | null)[] = []; private gunUid: (number | null)[] = []; private kit!: Kit; private risk: Risk = 'standard';
+  private loots: (Loot & { kind2?: LootKind; seed?: number; opened?: boolean })[] = []; private looting: (typeof this.loots)[number] | null = null; private searchT = -1; private lastExtract = ''; private gi = 0; private swapT = 0; private trigger = false; private triggerWas = false;
   private body: Body = newBody(); private hitFlash = 0; private beatT = 0; private blind = 0;
-  private meds: Record<MedId, number> = { bandage: 0, tourniquet: 0, splint: 0, painkillers: 0, surgical: 0 }; private using: { id: MedId; t: number } | null = null;
-  private nadeInv: Record<NadeKind, number> = { frag: 2, smoke: 1, flash: 1 }; private nadeSel: NadeKind = 'frag'; private gHeld = -1; private throwT = 0;
+  private using: { id: MedId; t: number } | null = null;
+  private nadeSel: NadeKind = 'frag'; private gHeld = -1; private throwT = 0;
   private nades: Nade[] = []; private smokes: Smoke[] = [];
   private foes: Foe[] = []; private squads: Squad[] = []; private elapsed = 0; private left = RAID_SECONDS; private heat = 1;
   private shots = 0; private hitsDone = 0; private kills = 0; private extractT = 0; private over = false; private combat = false; private paused = false;
@@ -73,29 +85,35 @@ export class RaidScene extends Phaser.Scene {
 
   constructor() { super('raid'); }
 
-  init(data: { hudParent: HTMLElement; onEnd: (r: RaidResult) => void }) {
-    this.onEnd = data.onEnd;
+  init(data: { hudParent: HTMLElement; onEnd: (r: RaidResult) => void; kit: Kit; risk: Risk; light?: Light; weather?: Weather }) {
+    this.onEnd = data.onEnd; this.kit = clone(data.kit); this.risk = data.risk;
     this.blood = new BloodVignette(data.hudParent);       // under the HUD
     this.hud = new Hud(data.hudParent);
     this.xh = new Crosshair(data.hudParent);
     this.dbg = new Debug(data.hudParent);
-    this.hm = new HealthMenu(data.hudParent, () => ({ body: this.body, meds: this.meds }), (pr) => this.procDone(pr), (t) => this.say(t));
+    this.hm = new HealthMenu(data.hudParent, () => ({ body: this.body, meds: this.medCounts(ALL), kit: this.kit, loot: this.looting, searching: this.searchT >= 0 ? this.searchT / 1.4 : null }),
+      (pr) => this.procDone(pr), (t) => this.say(t), {
+        move: (a, b) => { const m = invMove(this.kit, this.looting ?? this.groundPile(), a, b); if (m) this.say(m); this.kitChanged(); },
+        quick: (a) => { const m = quickMove(this.kit, this.looting, a); if (m) this.say(m); this.kitChanged(); },
+        takeAll: () => { if (this.looting) { takeAll(this.kit, this.looting); this.kitChanged(); } },
+        drop: (a) => { const g = this.groundPile(); invMove(this.kit, g, a, `loot:${g.items.length}`); this.looting = g; this.kitChanged(); },
+      });
     this.flashed = document.createElement('div'); this.flashed.className = 'flashed overlay'; data.hudParent.prepend(this.flashed);
     this.loading = document.createElement('div'); this.loading.className = 'screen'; this.loading.style.background = '#050607';
     this.loading.innerHTML = '<p style="font:500 15px var(--head);letter-spacing:.3em;color:var(--mut)">MARLOW · MAIN STREET <span class="pct"></span></p>';
     data.hudParent.append(this.loading);
     const h = location.hash, r = Math.random();
-    this.light = h.includes('night') ? 'night' : h.includes('dusk') ? 'dusk' : h.includes('day') ? 'day' : r < 0.5 ? 'day' : r < 0.85 ? 'dusk' : 'night';
+    this.light = h.includes('night') ? 'night' : h.includes('dusk') ? 'dusk' : h.includes('day') ? 'day' : data.light ?? (r < 0.5 ? 'day' : r < 0.85 ? 'dusk' : 'night');
     const w = Math.random();
     this.weather = h.includes('rain') ? 'rain' : h.includes('fog') ? 'fog' : h.includes('clear') ? 'clear' : h.includes('overcast') ? 'overcast'
-      : w < 0.45 ? 'overcast' : w < 0.65 ? 'clear' : w < 0.85 ? 'rain' : 'fog';
+      : data.weather ?? (w < 0.45 ? 'overcast' : w < 0.65 ? 'clear' : w < 0.85 ? 'rain' : 'fog');
     this.cond = conditions(this.light, this.weather);
     Object.assign(this, { foes: [], squads: [], particles: [], tracers: [], nades: [], smokes: [], roofs: [], awnings: [], canopies: [], body: newBody(), elapsed: 0, left: RAID_SECONDS, heat: 1,
       shots: 0, hitsDone: 0, kills: 0, extractT: 0, over: false, combat: false, paused: false, stance: 'stand', lean: 0, ads: 0, adsToggled: false, stam: 1, vx: 0, vy: 0,
       torch: this.light === 'night', casings: [], flinchT: 0, throwAnim: 9, doorT: 0, roll: 0, magDropped: true, gi: 0, swapT: 0, hitFlash: 0, leanDir: 0, blind: 0, using: null, gHeld: -1, throwT: 0, nadeSel: 'frag' });
-    this.meds = Object.fromEntries(MEDS.map((m) => [m.id, m.uses])) as Record<MedId, number>;
-    this.nadeInv = { frag: 2, smoke: 1, flash: 1 };
-    this.guns = [new Gun(WEAPONS.hx4), new Gun(WEAPONS.p19)];
+    this.loots = []; this.looting = null; this.searchT = -1;
+    this.guns = [null, null]; this.gunUid = [null, null]; this.buildGuns();
+    this.gi = this.guns[0] ? 0 : 1;
   }
 
   preload() {
@@ -108,11 +126,8 @@ export class RaidScene extends Phaser.Scene {
     });
     this.load.json('marlow', B + 'marlow.json');
     const sheet = { frameWidth: 160, frameHeight: 160 };
-    this.load.spritesheet('op_legs', `${B}img/anim/op_legs.png`, sheet); this.load.spritesheet('co_legs', `${B}img/anim/co_legs.png`, sheet);
-    this.load.spritesheet('co_up', `${B}img/anim/co_up.png`, sheet); this.load.image('co_dead', `${B}img/anim/co_dead.png`); this.load.image('co_prone', `${B}img/anim/co_prone.png`);
-    for (const g of Object.keys(WEAPONS)) this.load.spritesheet(`op_up_${g}`, `${B}img/anim/op_up_${g}.png`, sheet);
+    preloadLayers(this, B); void sheet;
     for (let i = 0; i < 4; i++) this.load.image(`canopy_${i}`, `${B}img/canopy_${i}.png`);
-    for (const g of Object.keys(WEAPONS)) this.load.image(`op_${g}_prone`, `${B}img/op_${g}_prone.png`);
   }
 
   create() {
@@ -133,12 +148,15 @@ export class RaidScene extends Phaser.Scene {
       const squad = makeSquad(sq.id, sq.patrol); squad.flankSide = sq.id === 'A' ? 1 : -1; this.squads.push(squad);
       sq.members.forEach(([x, y, f], i) => {
         const roles: Role[] = ['point', 'flank', 'cover'];
-        const a = armAgent(makeAgent(`${sq.id}${i}`, sq.id, roles[i % 3], x, y, f), i);
-        this.foes.push({ a, s: new Rig(this, 'co_legs', 'co_up', 'co_prone', 10).setAlpha(0), vis: 0, stepAcc: 0, blind: 0, inside: -1, ox: x, oy: y, supp: 0, flinch: 0, throwT: 9, px: x, py: y, vx: 0, vy: 0, dead: false });
+        const a = armAgent(makeAgent(`${sq.id}${i}`, sq.id, roles[i % 3], x, y, f), i), fk = coalitionKit((Date.now() + i * 977 + sq.id.charCodeAt(0) * 31) & 0xffff), key = `co_${a.id}`;
+        composeSheets(this, key, layersFor('co', fk.equip, 'sv47'));
+        this.foes.push({ kit: fk, key, a, s: new Rig(this, `${key}_legs`, `${key}_up`, `${key}_prone`, 10).setAlpha(0), vis: 0, stepAcc: 0, blind: 0, inside: -1, ox: x, oy: y, supp: 0, flinch: 0, throwT: 9, px: x, py: y, vx: 0, vy: 0, dead: false });
       });
     }
     [this.x, this.y] = L.player;
-    this.rig = new Rig(this, 'op_legs', 'op_up_hx4', 'op_hx4_prone', 11);
+    composeSheets(this, 'pl', layersFor('op', this.kit.equip, this.gunId()));
+    this.rig = new Rig(this, 'pl_legs', 'pl_up', 'pl_prone', 11);
+    this.setupLoot();
     this.fxg = this.add.graphics().setDepth(12);
     for (const r of L.roofs) this.roofs.push({ img: this.add.image(r.x * PPM, r.y * PPM, `roof_${r.id}`).setOrigin(0).setDepth(20), inside: r.inside });
     for (const a of L.awnings) this.awnings.push({ img: this.add.image(a.x * PPM, a.y * PPM, a.img).setOrigin(0).setDepth(20), under: a.under });
@@ -160,19 +178,19 @@ export class RaidScene extends Phaser.Scene {
     this.keys.Z.on('down', () => this.setStance(this.stance === 'prone' ? 'crouch' : 'prone'));
     this.keys.R.on('down', () => { if (this.swapT <= 0 && !this.using && this.gun.reload()) { sfxReload(this.gun.def.perShell ? 'shell' : 'mag'); this.reloadTotal = this.gun.reloadLeft || 1; this.magDropped = !!this.gun.def.perShell; this.hudDirty = true; } });
     this.keys.T.on('down', () => { this.say(`${this.gun.def.name}: ${this.gun.check()}`); });
-    this.keys.F.on('down', () => this.interact());
+    this.keys.F.on('down', () => { if (this.hm.open) this.hm.takeAll(); else this.interact(); });
     this.keys.L.on('down', () => { this.torch = !this.torch; sfxClick(); });
     this.keys.B.on('down', () => { const ks: NadeKind[] = ['frag', 'smoke', 'flash']; this.nadeSel = ks[(ks.indexOf(this.nadeSel) + 1) % 3]; sfxReload('mode'); this.hudDirty = true; });
-    this.keys.G.on('down', () => { if (this.nadeInv[this.nadeSel] > 0 && this.throwT <= 0 && !this.using) { this.gHeld = this.elapsed; sfxPin(); } else if (!this.nadeInv[this.nadeSel]) this.say(`No ${NADE[this.nadeSel].name.toLowerCase()}s left`); });
+    this.keys.G.on('down', () => { if (this.nades_(this.nadeSel) > 0 && this.throwT <= 0 && !this.using) { this.gHeld = this.elapsed; sfxPin(); } else if (!this.nades_(this.nadeSel)) this.say(`No ${NADE[this.nadeSel].name.toLowerCase()}s left`); });
     this.keys.G.on('up', () => this.releaseNade());
     this.keys.FOUR.on('down', () => this.useMed('bandage')); this.keys.SEVEN.on('down', () => this.useMed('painkillers'));
     for (const k of ['FIVE', 'SIX', 'EIGHT']) this.keys[k].on('down', () => this.say('Tourniquets, splints and surgery: open Health (Tab)'));
     kb.addCapture('TAB');
-    this.keys.TAB.on('down', () => { if (this.over || this.paused) return; this.cancelMed(); this.hm.toggle(); this.adsToggled = false; });
+    this.keys.TAB.on('down', () => { if (this.over || this.paused) return; this.cancelMed(); if (this.hm.open) { this.hm.toggle(false); this.closeLoot(); } else this.hm.show('inv'); this.adsToggled = false; });
     const lean = (d: number) => { if (settings.leanToggle) this.leanDir = this.leanDir === d ? 0 : d; };
     this.keys.Q.on('down', () => lean(-1)); this.keys.E.on('down', () => lean(1));
     this.keys.ONE.on('down', () => this.swapTo(0)); this.keys.TWO.on('down', () => this.swapTo(1));
-    this.keys.ESC.on('down', () => { if (this.hm.open) this.hm.toggle(false); else this.togglePause(); });
+    this.keys.ESC.on('down', () => { if (this.hm.open) { this.hm.toggle(false); this.closeLoot(); } else this.togglePause(); });
     this.keys.BACKTICK.on('down', () => this.dbg.toggle());
     this.input.mouse?.disableContextMenu();
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => { if (p.rightButtonDown() && settings.adsToggle) this.adsToggled = !this.adsToggled; });
@@ -195,7 +213,8 @@ export class RaidScene extends Phaser.Scene {
   }
 
   // ------------------------------------------------------------------ setup helpers
-  private get gun() { return this.guns[this.gi]; }
+  private get gun(): Gun { return this.guns[this.gi] ?? this.guns.find(Boolean) ?? UNARMED; }
+  private gunId() { return this.guns[this.gi] ? this.gun.def.id : this.guns.find(Boolean) ? this.gun.def.id : null; }
   /** 11.25 m of world vertically on any screen (falls back to the window size if the game hasn't been laid out yet). */
   private zoomFor() { return Math.max(200, this.scale.height || innerHeight) / 1080; }
   private fit() { this.cameras.main.setZoom(this.zoomFor()); this.lit?.resize(); }
@@ -218,12 +237,70 @@ export class RaidScene extends Phaser.Scene {
   /** Same, for sight: thin tree trunks stop bullets but don't hide what's behind them. */
   private nearSight(x: number, y: number, r: number) { return this.near(x, y, r).filter((s) => s.id !== 'tree'); }
   private drawStatic() {
-    const g = this.decals, [rx, ry] = this.L.rack;
+    return;
+    const g = this.decals, [rx, ry] = [0, 0];
     g.fillStyle(0x4a3a2a, 1).fillRect(rx * PPM - 60, ry * PPM - 12, 120, 24); g.fillStyle(0x6a5a46, 1).fillRect(rx * PPM - 60, ry * PPM - 12, 120, 5);
     for (let i = 0; i < 4; i++) g.fillStyle(0x1d1e20, 1).fillRect(rx * PPM - 50 + i * 30, ry * PPM - 30, 4, 46);
   }
 
   // ------------------------------------------------------------------ actions
+  // ------------------------------------------------------------------ kit
+  /** Load each equipped gun from matching ammo in your rig and pockets. */
+  private buildGuns() {
+    (['primary', 'pistol'] as const).forEach((slot, i) => {
+      const s = this.kit.equip[slot];
+      if ((s?.uid ?? null) === this.gunUid[i]) return;
+      if (this.guns[i]) this.returnRounds(this.guns[i]!);
+      this.gunUid[i] = s?.uid ?? null; this.guns[i] = null;
+      if (!s) return;
+      const base = WEAPONS[item(s.id).gun!], def = withMods(base, Object.values(s.mods ?? {}).filter(Boolean).map((m) => item(m!).attach!.mods));
+      const ammo = AMMO_FOR[def.caliber], have = kitCount(this.kit, ammo, QUICK);
+      const { gun, used } = Gun.fromRounds(def, have); kitTake(this.kit, ammo, used, QUICK); this.guns[i] = gun;
+    });
+  }
+  /** Rounds left in a gun go back into your kit as loose ammo. */
+  private returnRounds(g: Gun) {
+    const n = g.totalRounds(); if (n > 0 && g !== UNARMED) kitAdd(this.kit, mk(AMMO_FOR[g.def.caliber], n));
+  }
+  private medCounts(boxes = QUICK) { return Object.fromEntries(MEDS.map((m) => [m.id, kitCount(this.kit, m.id, boxes)])) as Record<MedId, number>; }
+  private nades_(k: NadeKind, boxes = QUICK) { return kitCount(this.kit, k, boxes); }
+  /** Something moved in the inventory: rebuild guns and the sprite, pick up loose ammo into mags. */
+  private kitChanged() {
+    const before = this.gunId(); this.buildGuns();
+    if (!this.guns[this.gi]) this.gi = this.guns[0] ? 0 : 1;
+    for (const g of this.guns) if (g) { const id = AMMO_FOR[g.def.caliber], n = kitCount(this.kit, id, QUICK); if (n) { const left = g.topUp(n); kitTake(this.kit, id, n - left, QUICK); } }
+    void before; this.updateSprite(); this.hudDirty = true;
+  }
+  private setupLoot() {
+    for (const [i, l] of LOOT_SPOTS.entries()) this.loots.push({ name: l.name, kind: 'container', items: [], x: l.x, y: l.y, kind2: l.kind, seed: (Date.now() + i * 7919) & 0xffffff });
+    for (const c of this.L.colliders as { r: Rect; m: string; vehicle?: number; dumpster?: number }[]) {
+      if (c.vehicle || c.dumpster) { const x = (c.r[0] + c.r[2]) / 2, y = (c.r[1] + c.r[3]) / 2; this.loots.push({ name: c.vehicle ? 'Car trunk' : 'Dumpster', kind: 'container', items: [], x, y, kind2: c.vehicle ? 'trunk' : 'dumpster', seed: (Date.now() + x * 131 + y) & 0xffffff }); }
+    }
+  }
+  private nearLoot() {
+    let best: (typeof this.loots)[number] | null = null, bd = 1.6;
+    for (const l of this.loots) { const reach = l.kind2 === 'trunk' || l.kind2 === 'dumpster' ? 3.0 : 1.6, d = Math.hypot(this.x - l.x, this.y - l.y); if (d < reach && d < bd + (reach - 1.6)) { bd = d; best = l; } }
+    return best;
+  }
+  private openLoot(l: (typeof this.loots)[number]) {
+    if (!l.opened && l.kind2 && l.kind !== 'body') { l.items = rollLoot(l.kind2, l.seed!); while (l.items.length < 10) l.items.push(null); l.opened = true; }
+    this.looting = l; this.searchT = l.kind === 'body' && !l.searched ? 0 : -1;
+    this.hm.show('inv'); if (this.searchT < 0) sfxReload('mode');
+  }
+  /** A dead soldier becomes a body you can search (their weapon, gear and pockets). */
+  private addBody(f: Foe) {
+    const items: (Stack | null)[] = [...f.kit.items]; while (items.length < 8) items.push(null);
+    this.loots.push({ name: 'Coalition rifleman', kind: 'body', items, equip: { ...f.kit.equip }, x: f.a.x, y: f.a.y });
+  }
+  private closeLoot() { this.looting = null; this.searchT = -1; }
+  /** The pile at your feet (made on demand when you drop something). */
+  private groundPile() {
+    let g = this.loots.find((l) => l.kind === 'ground' && Math.hypot(l.x - this.x, l.y - this.y) < 1);
+    if (!g) { g = { name: 'Ground', kind: 'ground', items: [], x: this.x, y: this.y }; this.loots.push(g); this.decals.fillStyle(0x4a4236, 1).fillRoundedRect(this.x * PPM - 14, this.y * PPM - 10, 28, 20, 5); }
+    return g;
+  }
+
+  private bur = 0;
   private say(t: string) { this.note = t; this.noteT = 2.5; this.hudDirty = true; }
   private setStance(s: Stance) {
     if (s === this.stance) return;
@@ -232,23 +309,21 @@ export class RaidScene extends Phaser.Scene {
   }
   private swapTo(i: number) {
     if (i === this.gi || this.swapT > 0) return;
+    if (!this.guns[i]) return this.say(i === 1 ? 'No sidearm' : 'No primary');
     this.cancelMed(); this.gi = i; this.swapT = i === 1 ? 0.45 : 0.7; sfxReload('mode'); this.updateSprite(); this.hudDirty = true;
   }
-  private updateSprite() { this.rig.setUpper(`op_up_${this.gun.def.id}`); this.rig.setProne(`op_${this.gun.def.id}_prone`); }
+  private updateSprite() { composeSheets(this, 'pl', layersFor('op', this.kit.equip, this.gunId())); }
   private doorMid(d: Door): Pt { return [d.hx + Math.cos(d.closed) * d.len / 2, d.hy + Math.sin(d.closed) * d.len / 2]; }
   private interact() {
     let best: Door | null = null, bd = 1.4;
+    const lt0 = this.nearLoot(); if (lt0 && Math.hypot(this.x - lt0.x, this.y - lt0.y) < 1.0) return this.openLoot(lt0);
     for (const d of this.doors) { const [mx, my] = this.doorMid(d), dd = Math.hypot(this.x - mx, this.y - my); if (dd < bd) { bd = dd; best = d; } }
     if (best) {
       const isOpen = Math.abs(wrapAngle(best.target - best.closed)) > 0.1;
       best.target = isOpen ? best.closed : best.open; sfxDoor(!isOpen); this.doorT = 0.45; this.bus.emit('door', { id: best.id, open: !isOpen });
       this.enemiesHear(best.hx, best.hy, 6, 'step'); return;
     }
-    if (Math.hypot(this.x - this.L.rack[0], this.y - this.L.rack[1]) < 1.6) {
-      const cur = PRIMARIES.indexOf(this.guns[0].def.id), next = PRIMARIES[(cur + 1) % PRIMARIES.length];
-      this.guns[0] = new Gun(WEAPONS[next]); this.gi = 0; this.swapT = 0.8; sfxReload('mag'); this.updateSprite();
-      this.say(`Took the ${WEAPONS[next].name} (${WEAPONS[next].caliber})`);
-    }
+    const lt = this.nearLoot(); if (lt) this.openLoot(lt);
   }
   private togglePause() {
     if (this.over) return;
@@ -276,13 +351,13 @@ export class RaidScene extends Phaser.Scene {
   // ------------------------------------------------------------------ meds
   private useMed(id: MedId) {
     if (this.using?.id === id) return this.cancelMed('Stopped');
-    if (this.meds[id] <= 0) return this.say(`No ${MED[id].name.toLowerCase()} left`);
+    if (kitCount(this.kit, id, QUICK) <= 0) return this.say(`No ${MED[id].name.toLowerCase()} in your rig or pockets`);
     const why = cantUse(this.body, id); if (why) return this.say(why);
     this.using = { id, t: 0 }; sfxMed('rip'); this.hudDirty = true;
   }
   /** A health-menu treatment finished. */
   private procDone(pr: Procedure) {
-    this.meds[pr.id]--; sfxMed('done');
+    kitTake(this.kit, pr.id, 1, ALL); sfxMed('done');
     const msg = treat(this.body, pr.id, pr.zone); if (msg) this.say(msg); this.refreshBody(); this.hudDirty = true;
   }
   private cancelMed(msg?: string) { if (!this.using) return; this.using = null; if (msg) this.say(msg); this.hudDirty = true; }
@@ -291,12 +366,12 @@ export class RaidScene extends Phaser.Scene {
   private releaseNade() {
     if (this.gHeld < 0) return;
     const held = this.elapsed - this.gHeld; this.gHeld = -1;
-    if (this.nadeInv[this.nadeSel] <= 0) return;
+    if (this.nades_(this.nadeSel) <= 0) return;
     const p = this.input.activePointer, [vx0, vy0] = this.viewOrigin(), under = held < 0.25;
     const tx = under ? vx0 + Math.cos(this.facing) * 5 : p.worldX / PPM, ty = under ? vy0 + Math.sin(this.facing) * 5 : p.worldY / PPM;
     this.nades.push(throwNade(this.nadeSel, vx0, vy0, tx, ty, 'player', under || this.stance === 'prone'));
-    this.nadeInv[this.nadeSel]--; this.throwT = 0.6; this.throwAnim = 0; sfxToss(); this.hudDirty = true;
-    if (!this.nadeInv[this.nadeSel]) { const k = (['frag', 'smoke', 'flash'] as NadeKind[]).find((q) => this.nadeInv[q] > 0); if (k) this.nadeSel = k; }
+    kitTake(this.kit, this.nadeSel, 1, QUICK); this.throwT = 0.6; this.throwAnim = 0; sfxToss(); this.hudDirty = true;
+    if (!this.nades_(this.nadeSel)) { const k = (['frag', 'smoke', 'flash'] as NadeKind[]).find((q) => this.nades_(q) > 0); if (k) this.nadeSel = k; }
   }
   private explode(n: Nade) {
     const dist = Math.hypot(n.x - this.x, n.y - this.y), pan = Phaser.Math.Clamp((n.x - this.x) / 15, -1, 1);
@@ -379,7 +454,9 @@ export class RaidScene extends Phaser.Scene {
   private hurtFoe(f: Foe, dmg: number, hx: number, hy: number, a: number, blast: boolean, pen = 0.7) {
     const r = this.rand(), zone = r < 0.07 ? 'head' : r < 0.5 ? 'thorax' : r < 0.62 ? 'stomach' : 'limb';
     let dealt = blast ? dmg : dmg * (zone === 'head' ? 3 : zone === 'limb' ? 0.65 : 1);
-    if (!blast && zone === 'thorax' && this.rand() < 0.7 && pen < 0.8) dealt = 6;   // Coalition heavy armour plate
+    const fcls = f.kit.equip.armor ? item(f.kit.equip.armor.id).armor!.cls : 0, hcls = f.kit.equip.helmet ? item(f.kit.equip.helmet.id).armor!.cls : 0;
+    if (!blast && zone === 'thorax' && this.rand() < PLATE[fcls] * (pen < 0.8 ? 1 : 0.45)) dealt = 6;   // their plate
+    if (!blast && zone === 'head' && this.rand() < PLATE[hcls] * 0.7) dealt *= 0.15;                      // their helmet
     f.a.hp -= dealt; f.a.aware = Math.max(f.a.aware, 1);
     f.flinch = 0.22; f.a.cool = Math.max(f.a.cool, 0.3);                         // knocked off aim for a moment
     const kb = Math.min(0.35, dealt / 120); [f.a.x, f.a.y] = this.collide(f.a.x + Math.cos(a) * kb, f.a.y + Math.sin(a) * kb, 0.24);
@@ -387,7 +464,8 @@ export class RaidScene extends Phaser.Scene {
     sfxFlesh(); this.bleedFx(hx, hy, a, dealt > 10 ? 10 : 3);
     if (f.a.hp <= 0 && f.a.alive) {
       f.a.alive = false; f.a.state = 'dead'; this.kills++; this.heat = Math.min(5, this.heat + 1); this.hud.heat(this.heat);
-      f.dead = true; f.s.kill('co_dead', f.a.x + Math.cos(a) * 0.3, f.a.y + Math.sin(a) * 0.3, a + Math.PI);
+      f.dead = true; this.addBody(f);
+      f.s.kill(`${f.key}_dead`, f.a.x + Math.cos(a) * 0.3, f.a.y + Math.sin(a) * 0.3, a + Math.PI);
       this.decals.fillStyle(0x4a0f0c, 0.85).fillEllipse(f.a.x * PPM + 14, f.a.y * PPM + 8, 70, 46);
     }
   }
@@ -439,7 +517,9 @@ export class RaidScene extends Phaser.Scene {
     const zone = hitZone(this.rand());
     this.hitFlash = Math.min(0.8, this.hitFlash + 0.55); this.cameras.main.shake(140, 0.006 * settings.shake);
     sfxFlesh(); this.cancelMed('Treatment interrupted'); this.hm.interrupt(); this.flinchT = 0.2; this.roll -= 0.12;
-    if (!blast && zone === 'thorax' && this.rand() < 0.72) { damage(this.body, 'thorax', 4, this.rand, { bleed: 0 }); this.say('Plate took it'); }   // class 4 plate
+    const ac = this.kit.equip.armor ? item(this.kit.equip.armor.id).armor!.cls : 0, hc = this.kit.equip.helmet ? item(this.kit.equip.helmet.id).armor!.cls : 0;
+    if (!blast && zone === 'thorax' && this.rand() < PLATE[ac]) { damage(this.body, 'thorax', 4, this.rand, { bleed: 0 }); this.say('Plate took it'); }
+    else if (!blast && zone === 'head' && this.rand() < PLATE[hc] * 0.7) { damage(this.body, 'head', dmg * 0.15, this.rand, { bleed: 0 }); this.say('Helmet took it'); }
     else damage(this.body, zone, dmg, this.rand, { bleed: blast ? 0.8 : 0.65 });
     this.killedBy = by; this.refreshBody(); this.hud.blood(this.body.blood);
     if (this.body.dead) this.end('kia', by);
@@ -460,10 +540,12 @@ export class RaidScene extends Phaser.Scene {
   }
 
   private end(outcome: RaidResult['outcome'], killedBy?: string) {
-    if (this.over) return; this.over = true; stopMusic(1500); this.xh.set(0, 0, 0, false, false);
+    if (this.over) return; this.over = true; stopMusic(1500); this.xh.set(0, 0, 0, false, false); this.hm.toggle(false);
+    for (const g of this.guns) if (g) this.returnRounds(g);
+    this.guns = [null, null];
     const zone = this.L.zones.find((z) => z.name && inRect(this.x, this.y, z.rect)) ?? this.L.zones.find((z) => inRect(this.x, this.y, z.rect));
     this.onEnd({ outcome, place: zone?.name || zone?.area.replace('MARLOW · ', '').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) || 'Main Street',
-      time: RAID_SECONDS - Math.max(0, this.left), shots: this.shots, hits: this.hitsDone, kills: this.kills, killedBy });
+      time: RAID_SECONDS - Math.max(0, this.left), shots: this.shots, hits: this.hitsDone, kills: this.kills, killedBy, kit: this.kit, extract: outcome === 'extracted' ? this.lastExtract : undefined });
   }
 
   // ------------------------------------------------------------------ the frame
@@ -492,10 +574,10 @@ export class RaidScene extends Phaser.Scene {
 
     // --- movement with weight: speed up and slow down over time, never instant
     const base = this.stance === 'prone' ? 0.45 : this.stance === 'crouch' ? 0.9 : running ? 4.3 : 1.55;
-    const maxV = base * this.gun.def.speed * (1 - 0.45 * this.ads) * (legs ? 0.8 : 1) * (1 - 0.12 * pain) * (this.stanceT > 0 ? 0.3 : 1) * (this.using || menu ? 0.5 : 1);
+    const maxV = base * this.gun.def.speed * (1 - 0.45 * this.ads) * (legs ? 0.8 : 1) * (1 - 0.12 * pain) * (this.stanceT > 0 ? 0.3 : 1) * (this.using || menu ? 0.5 : 1) * (1 - 0.3 * Math.min(1, this.bur));
     const accel = il ? (running ? 4.5 : 6) : 9;
     this.vx += (ix * maxV - this.vx) * Math.min(1, dt * accel); this.vy += (iy * maxV - this.vy) * Math.min(1, dt * accel);
-    this.stam = Phaser.Math.Clamp(this.stam + (running ? -0.11 : 0.07 * (1 - pain * 0.5) * (b.blood < 50 ? 0.6 : 1)) * dt, 0, 1); this.hud.stamina(this.stam);
+    this.stam = Phaser.Math.Clamp(this.stam + (running ? -0.11 * (1 + this.bur) : 0.07 * (1 - pain * 0.5) * (b.blood < 50 ? 0.6 : 1)) * dt, 0, 1); this.hud.stamina(this.stam);
     const ox = this.x, oy = this.y;
     [this.x, this.y] = this.collide(this.x + this.vx * dt, this.y + this.vy * dt, this.stance === 'prone' ? 0.3 : 0.24);
     const moved = Math.hypot(this.x - ox, this.y - oy), speed = moved / dt;
@@ -526,7 +608,7 @@ export class RaidScene extends Phaser.Scene {
     else if (this.gHeld >= 0) up = 'th1';
     else if (this.throwAnim < 0.12) up = 'th2';
     else if (this.throwAnim < 0.45) up = 'th3';
-    else if (this.using || (menu && this.hm.holding)) up = Math.floor(this.elapsed * 2.5) % 2 ? 'med1' : 'med2';
+    else if (this.using || (menu && this.hm.holding) || this.searchT >= 0) up = Math.floor(this.elapsed * 2.5) % 2 ? 'med1' : 'med2';
     else if (gr.reloading) up = reloadFrame(gr.def.perShell ? (gr.shellTimer / gr.def.perShell) : 1 - gr.reloadLeft / this.reloadTotal, !!gr.def.perShell);
     else if (this.doorT > 0) up = 'door';
     this.rig.update({ x: vx0, y: vy0, facing: this.facing, vx: this.vx, vy: this.vy, stance: this.stance, running, upper: up, kick: this.kick,
@@ -548,6 +630,15 @@ export class RaidScene extends Phaser.Scene {
     if (wasReloading !== g.reloading || rounds !== g.loaded.rounds) this.hudDirty = true;
     if (wasReloading && !g.reloading && !g.def.perShell) { this.kick = 4; this.roll += 0.05; cam.shake(60, 0.0012 * settings.shake); sfxReload('mode'); }   // the slap that seats the mag
     this.hm.update(dt);
+    // looting: walk away and the loot side closes; bodies take a moment to go through
+    this.bur = burden(this.kit);
+    if (this.looting) {
+      if (Math.hypot(this.x - this.looting.x, this.y - this.looting.y) > (this.looting.kind2 === 'trunk' || this.looting.kind2 === 'dumpster' ? 3.6 : 2.2)) this.closeLoot();
+      else if (this.searchT >= 0) {
+        if (Math.hypot(this.vx, this.vy) > 0.6) this.searchT = 0;
+        else { this.searchT += dt; if (this.searchT >= 1.4) { this.looting.searched = true; this.searchT = -1; sfxReload('mag'); } }
+      }
+    }
     // sprinting into a closed door bangs it open (loud)
     if (running) for (const d of this.doors) {
       const [mx, my] = this.doorMid(d), dd = Math.hypot(this.x - mx, this.y - my);
@@ -564,7 +655,7 @@ export class RaidScene extends Phaser.Scene {
       else {
         this.using.t += dt; this.hudDirty = true;
         if (this.using.t >= MED[this.using.id].time) {
-          const id = this.using.id; this.using = null; this.meds[id]--; sfxMed('done');
+          const id = this.using.id; this.using = null; kitTake(this.kit, id, 1, QUICK); sfxMed('done');
           const msg = applyMed(b, id); if (msg) this.say(msg); this.refreshBody();
         }
       }
@@ -624,7 +715,7 @@ export class RaidScene extends Phaser.Scene {
     const ex = L.extracts.map((e) => ({ e, d: Math.hypot(Math.max(e.r[0] - this.x, 0, this.x - e.r[2]), Math.max(e.r[1] - this.y, 0, this.y - e.r[3])) })).sort((a, c) => a.d - c.d)[0];
     if (ex.d === 0) {
       this.extractT += dt; this.hud.objective(true, ex.e.name, (8 - this.extractT).toFixed(1), this.extractT / 8);
-      if (this.extractT >= 8) return this.end('extracted');
+      if (this.extractT >= 8) { this.lastExtract = ex.e.name; return this.end('extracted'); }
     } else { this.extractT = 0; this.hud.objective(ex.d < 30, ex.e.name, `${Math.round(ex.d)} m`, 0); }
 
     // --- effects + crosshair (the ADS lines close in as you steady)
@@ -638,8 +729,9 @@ export class RaidScene extends Phaser.Scene {
       const gd = g.def, note = this.using ? `${MED[this.using.id].name}…` : g.reloading ? (gd.perShell ? 'Loading shells…' : 'Reloading…') : this.swapT > 0 ? 'Switching…' : this.note;
       const mags = gd.perShell ? [{ f: g.loaded.rounds / gd.mag, est: false }] : [{ f: g.loaded.rounds / gd.mag, est: g.loaded.est }, ...g.mags.map((m) => ({ f: m.rounds / gd.mag, est: m.est }))];
       this.hud.weapon(gd.id, gd.name, gd.modes, g.mode, mags, 0, note, gd.perShell ? g.spareShells : undefined);
-      this.hud.meds(MEDS.map((m) => ({ key: m.key, name: m.name, n: this.meds[m.id] })), this.using ? { key: MED[this.using.id].key, k: this.using.t / MED[this.using.id].time } : null);
-      this.hud.nades((['frag', 'smoke', 'flash'] as NadeKind[]).map((q) => ({ name: NADE[q].name.toUpperCase(), n: this.nadeInv[q], sel: q === this.nadeSel })));
+      const mc = this.medCounts(ALL), qc = this.medCounts(QUICK);
+      this.hud.meds(MEDS.map((m) => ({ key: m.key, name: m.name, n: m.key ? qc[m.id] : mc[m.id] })), this.using ? { key: MED[this.using.id].key, k: this.using.t / MED[this.using.id].time } : null);
+      this.hud.nades((['frag', 'smoke', 'flash'] as NadeKind[]).map((q) => ({ name: NADE[q].name.toUpperCase(), n: this.nades_(q), sel: q === this.nadeSel })));
     }
     this.hud.heading(this.facing / D2R + 90);
     if (this.dbg.on) this.dbg.set({ fps: Math.round(this.game.loop.actualFps), pos: `${this.x.toFixed(1)}, ${this.y.toFixed(1)} m`, speed: `${speed.toFixed(2)} m/s`, stance: this.stance,
@@ -818,8 +910,8 @@ export class RaidScene extends Phaser.Scene {
       }
     }
     const nearDoor = this.doors.some((d) => { const [mx, my] = this.doorMid(d); return Math.hypot(this.x - mx, this.y - my) < 1.4; });
-    const nearRack = Math.hypot(this.x - this.L.rack[0], this.y - this.L.rack[1]) < 1.6;
-    if ((nearDoor || nearRack) && !this.note) this.say(nearRack ? 'F · Swap rifle at the rack' : 'F · Door');
+    const lt = this.nearLoot();
+    if ((nearDoor || lt) && !this.note && !this.hm.open) this.say(lt ? `F · ${lt.kind === 'body' ? 'Search' : 'Open'} ${lt.name.toLowerCase()}` : 'F · Door');
   }
   private drawDebug() {
     const g = this.dbgG; g.clear(); if (!this.dbg.on) return;

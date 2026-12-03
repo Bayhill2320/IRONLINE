@@ -14,6 +14,25 @@ export class Gun {
     this.mags = Array.from({ length: def.mags }, (_, i) => ({ rounds: i === def.mags - 1 ? Math.ceil(def.mag * 0.6) : def.mag, est: true }));
     this.spareShells = def.perShell ? 18 : 0;
   }
+  /** A gun loaded from the rounds you carry: one in the gun, the rest into spare mags (up to the gun's pouch count). Returns the gun and rounds used. */
+  static fromRounds(def: WeaponDef, rounds: number): { gun: Gun; used: number } {
+    const g = new Gun(def);
+    if (def.perShell) { g.loaded = { rounds: Math.min(def.mag, rounds), est: false }; g.spareShells = Math.max(0, rounds - g.loaded.rounds); return { gun: g, used: rounds }; }
+    let left = rounds; g.loaded = { rounds: Math.min(def.mag, left), est: false }; left -= g.loaded.rounds;
+    g.mags = [];
+    for (let i = 0; i < def.mags && left > 0; i++) { const r = Math.min(def.mag, left); g.mags.push({ rounds: r, est: true }); left -= r; }
+    return { gun: g, used: rounds - left };
+  }
+  /** Rounds still in the gun and its mags (handed back to your kit at the end of a raid). */
+  totalRounds() { return this.loaded.rounds + this.mags.reduce((t, m) => t + m.rounds, 0) + this.spareShells; }
+  /** Picked-up ammo goes into the emptiest mags first, then new mags; returns rounds that didn't fit. */
+  topUp(n: number): number {
+    if (this.def.perShell) { this.spareShells += n; return 0; }
+    const mags = [...this.mags].sort((a, b) => a.rounds - b.rounds);
+    for (const m of mags) { const mv = Math.min(this.def.mag - m.rounds, n); m.rounds += mv; n -= mv; m.est = true; if (!n) return 0; }
+    while (n > 0 && this.mags.length < this.def.mags) { const r = Math.min(this.def.mag, n); this.mags.push({ rounds: r, est: true }); n -= r; }
+    return n;
+  }
   get reloading() { return this.reloadLeft > 0 || this.shellTimer > 0; }
   /** X key: cycle through the modes this gun actually has. Returns false if it only has one. */
   cycleMode(): boolean {

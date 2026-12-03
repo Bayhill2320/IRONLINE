@@ -38,3 +38,19 @@ export const WEAPONS: Record<string, WeaponDef> = {
     speed: 1.08, turn: 1.25, adsTime: 0.14, kick: 4, shake: 0.0012, loud: 110, suppressed: false, ammoName: '9×19 FMJ' },
 };
 export const PRIMARIES = ['hx4', 'sv47', 'mx9s', 'm12', 'warden'];
+
+/** A gun's stats with its Gunsmith attachments applied. */
+import type { AttachMods } from './items';
+export function withMods(base: WeaponDef, mods: AttachMods[]): WeaponDef {
+  const d = { ...base };
+  for (const m of mods) {
+    if (m.ads) d.ads = Math.max(0.08, d.ads + m.ads);
+    if (m.hip) d.hip = Math.max(0.6, d.hip + m.hip);
+    if (m.bloom) d.bloom = Math.max(0.05, d.bloom + m.bloom);
+    if (m.kick) d.kick = Math.max(1, d.kick + m.kick);
+    if (m.adsTime) d.adsTime = Math.max(0.1, d.adsTime + m.adsTime);
+    if (m.loud) d.loud = Math.max(15, Math.round(d.loud * (1 + m.loud)));
+    if (m.suppressed) d.suppressed = true;
+  }
+  return d;
+}

@@ -1,4 +1,4 @@
-// IRONLINE: boot → (first time) crawl → title → main menu → raid → summary → menu.
+// IRONLINE: boot → (first time) crawl → title → main menu → Hub → raid select → raid → summary → Hub.
 import Phaser from 'phaser';
 import './style.css';
 import { bayhill, headphones } from './ui/boot';
@@ -9,6 +9,9 @@ import { el } from './ui/fx';
 import { RaidScene, RaidResult } from './game/RaidScene';
 import { MENU_TRACKS, playMusic, stopMusic } from './audio';
 import { settings, saveSettings } from './settings';
+import { hub, raidSelect, raidSummary, DeployChoice } from './ui/hub';
+import { clone } from './sim/inventory';
+import { load, Profile, save, settle } from './sim/profile';
 
 const ui = document.getElementById('ui')!;
 const gameEl = document.getElementById('game')!;
@@ -31,11 +34,11 @@ async function intro() {
   await title(ui);
 }
 
-function raid(): Promise<RaidResult> {
+function raid(p: Profile, d: DeployChoice): Promise<RaidResult> {
   return new Promise((resolve) => {
     // The game stays laid out between raids (only made invisible), so it never shrinks to 0×0 and wakes up black.
     gameEl.style.display = 'block'; gameEl.style.visibility = 'visible';
-    const data = { hudParent: ui, onEnd: (r: RaidResult) => { setTimeout(() => { game!.scene.stop('raid'); gameEl.style.visibility = 'hidden'; resolve(r); }, 900); } };
+    const data = { hudParent: ui, kit: p.kit, risk: d.risk, light: d.light, weather: d.weather, onEnd: (r: RaidResult) => { setTimeout(() => { game!.scene.stop('raid'); gameEl.style.visibility = 'hidden'; resolve(r); }, 900); } };
     if (!game) {
       game = new Phaser.Game({
         type: Phaser.AUTO, parent: gameEl, backgroundColor: '#000', pixelArt: true,
@@ -47,7 +50,8 @@ function raid(): Promise<RaidResult> {
   });
 }
 
-function summary(r: RaidResult): Promise<void> {
+/** Old simple summary (kept for reference; the Hub's raid summary replaces it). */
+export function summary(r: RaidResult): Promise<void> {
   return new Promise((res) => {
     const head = { extracted: ['EXTRACTED', 'var(--ok)'], kia: ['KILLED IN ACTION', 'var(--dng)'], mia: ['MISSING IN ACTION', 'var(--dng)'], quit: ['LEFT THE RAID', 'var(--mut)'] }[r.outcome];
     const m = Math.floor(r.time / 60), s = String(Math.floor(r.time % 60)).padStart(2, '0');
@@ -68,12 +72,20 @@ async function run() {
   if (!settings.seenIntro) { await bayhill(ui, false); await intro(); }
   else { await bayhill(ui, true); playMusic(MENU_TRACKS, { volume: 0.8, fade: 2500 }); await title(ui); }
   let musicOn = settings.seenIntro;
+  const p = load(); save(p);
+  let nextHub: 'operator' | 'traders' | 'gunsmith' | 'stash' | null = null;
   for (;;) {
-    const choice = await menu(ui, { music: !musicOn }); musicOn = true;
+    const choice = nextHub ? 'hub' : await menu(ui, { music: !musicOn }); musicOn = true;
     if (choice === 'intro') { stopMusic(800); await intro(); musicOn = false; continue; }
-    const r = await raid();
-    await summary(r);
-    musicOn = false;
+    const tab = nextHub ?? (choice === 'operator' || choice === 'gunsmith' || choice === 'traders' ? choice : 'operator'); nextHub = null;
+    if (choice !== 'deploy') { const h = await hub(ui, p, tab); if (h === 'menu') continue; }
+    const d = await raidSelect(ui, p); if (!d) { nextHub = 'operator'; continue; }
+    stopMusic(1500);
+    const start = clone(p.kit), r = await raid(p, d);
+    const st = settle(p, start, r.kit, { outcome: r.outcome, extract: r.extract, kills: r.kills, place: r.place, time: r.time, killedBy: r.killedBy }, d.risk); save(p);
+    playMusic(MENU_TRACKS, { volume: 0.8, fade: 2500 });
+    await raidSummary(ui, r, st, d.risk, p);
+    nextHub = 'stash';
   }
 }
 run();
