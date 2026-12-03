@@ -13,6 +13,17 @@ OUT = '/home/claude/ironline/public/assets/willamette'; os.makedirs(f'{OUT}/tile
 W, H, RES = 1500, 1100, 0.5; GW, GH = int(W / RES), int(H / RES)
 TILE = 576
 random.seed(11)
+RECIPE = dict(sliders=dict(overgrowth=100, thickets=40, trees=100, story=100, wildlife=100, wetness=100), grid=None)
+_rp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'recipe.json')
+if os.path.exists(_rp):
+    import base64
+    _r = json.load(open(_rp)); RECIPE['sliders'].update(_r.get('sliders', {}))
+    _g = np.frombuffer(base64.b64decode(_r['grid']), np.uint8).reshape(_r['h'], _r['w'])
+    RECIPE['grid'] = np.kron(_g, np.ones((int(_r['cell'] / 0.5), int(_r['cell'] / 0.5)), np.uint8))[:int(1100 / 0.5), :int(1500 / 0.5)]
+    print('recipe loaded', RECIPE['sliders'])
+SL = lambda k: RECIPE['sliders'][k] / 100.0
+def paint(code):
+    return (RECIPE['grid'] == code) if RECIPE['grid'] is not None else np.zeros((int(1100 / 0.5), int(1500 / 0.5)), bool)
 
 # ======================================================================================================== materials
 MATS = ['pasture', 'cured', 'stubble', 'plowed', 'ruts', 'mud', 'leaf', 'duff', 'bramble', 'lawn', 'orchard', 'hop', 'cobble', 'shallow', 'deep', 'gravel', 'asphalt', 'concrete',
@@ -95,7 +106,10 @@ def mask_line(pts, width, wob=0.6, seed=0, cell=10):
             x, y = x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n; d.ellipse([g(x) - r, g(y) - r, g(x) + r, g(y) + r], fill=255)
     m = np.asarray(im) > 0
     return displace(m, wob, cell, seed) if wob > 0 else m
-def put(m, mat, crisp=False): splat[m] = MID[mat] | (0x80 if crisp else 0)
+fixed = np.zeros((GH, GW), bool)
+def put(m, mat, crisp=False, natural=False):
+    splat[m] = MID[mat] | (0x80 if crisp else 0)
+    if not natural: fixed[m] = True
 def smooth(p, n=8):
     o = []
     for i in range(len(p) - 1):
@@ -130,10 +144,9 @@ def zone(name, area, rect): zones.append(dict(name=name, area=area, rect=[round(
 def land():
     ys, xs = np.mgrid[0:GH, 0:GW]
     # pasture is the base; cured-grass drifts and mud patches so nothing is one flat colour
-    patches(np.ones((GH, GW), bool), 'cured', .7, g(60), 3); patches(np.ones((GH, GW), bool), 'mud', .78, g(18), 4)
     fields = [  # (material, polygon) - same parcels as the approved layout, edges pushed around by noise
-        ('stubble', [(1000, 0), (1390, 0), (1390, 300), (1340, 330), (1010, 320)]),
-        ('cured', [(1010, 330), (1340, 340), (1385, 360), (1385, 505), (1150, 505), (1010, 500)]),
+        ('stubble', [(1006, 0), (1390, 0), (1390, 300), (1340, 328), (1008, 322)]),
+        ('cured', [(1008, 334), (1340, 340), (1385, 360), (1385, 505), (1150, 505), (1010, 500)]),
         ('stubble', [(820, 200), (990, 190), (1000, 470), (830, 466)]),
         ('plowed', [(500, 690), (760, 690), (760, 1100), (480, 1100)]), ('plowed', [(790, 690), (1050, 700), (1040, 990), (1000, 1100), (790, 1100)]),
         ('cured', [(1090, 560), (1385, 560), (1385, 760), (1100, 770)]), ('cured', [(470, 380), (600, 380), (620, 480), (470, 490)]),
@@ -141,11 +154,14 @@ def land():
         ('orchard', [(185, 640), (470, 630), (470, 800), (200, 810)]), ('orchard', [(205, 830), (470, 820), (460, 990), (230, 1000)]),
         ('vine', [(1150, 800), (1385, 790), (1385, 880), (1170, 890)]), ('vine', [(1110, 940), (1260, 970), (1240, 1060), (1100, 1040)]),
     ]
+    from scipy.ndimage import binary_erosion
     for i, (mat, poly) in enumerate(fields):
-        m = mask_poly(poly, 3.0, g(24), 10 + i); put(m, mat)
+        m = mask_poly(poly, 5.0, g(44), 10 + i); m = displace(m, 1.2, g(7), 40 + i); put(m, mat)
         if mat in ('stubble', 'plowed', 'cured'): patches(m, 'mud' if mat == 'plowed' else 'cured' if mat == 'stubble' else 'pasture', .74, g(30), 30 + i)   # wet hollows, regrowth
-        edge = m & ~displace(mask_poly(poly, 0), 0, 1, 0) | (m ^ np.roll(m, 3, 0)) | (m ^ np.roll(m, 3, 1))
-        put(displace(edge, 1.2, g(5), 60 + i) & ~mask_poly(poly, 3.0, g(24), 10 + i) | (edge & (fbm(xs, ys, g(8), 70 + i) > .45)), 'tall')     # headlands go to tall grass
+        # headland: a 2-5 m ragged strip of unmown grass inside every field edge (where the tractor turned),
+        # so two fields never meet in a straight seam
+        inner = binary_erosion(m, iterations=int(g(3.5))); band = m & ~displace(inner, 2.0, g(6), 80 + i)
+        put(band & (fbm(xs, ys, g(5), 90 + i) > 0.3), 'tall')
     # river: deep channel, wadeable shallows, cobble margins, mud bank, bramble wall
     river = smooth([(150, -10), (120, 80), (165, 170), (200, 260), (150, 360), (110, 440), (125, 520), (175, 600), (190, 690), (140, 790), (105, 880), (140, 980), (175, 1110)])
     for wdt, mat, wob in ((104, 'bramble', 5), (72, 'mud', 3), (62, 'cobble', 2.5), (54, 'shallow', 2), (30, 'deep', 1.6)):
@@ -158,6 +174,7 @@ def land():
     return river, creek
 
 ROADS = {}
+TOWN = []
 def roads():
     hollis = smooth([(-10, 512), (130, 512), (300, 518), (480, 524), (600, 530), (960, 530), (1200, 532), (1385, 534), (1460, 531), (1510, 530)], 6)
     hw = smooth([(778, -10), (777, 200), (780, 430), (780, 640), (776, 800), (770, 1110)], 6)
@@ -278,7 +295,7 @@ def town():
     """Marlow from the approved round-2 town plan (origin at the plan's top-left)."""
     OX, OY = 600, 430
     town_m = mask_poly([(OX - 10, OY - 8), (OX + 370, OY - 8), (OX + 370, OY + 216), (OX - 10, OY + 216)], 6, g(30), 5)
-    nat = np.isin(splat & 0x7f, [MID[k] for k in ('pasture', 'cured', 'mud', 'stubble', 'tall')]); town_m &= nat; put(town_m, 'lawn'); patches(town_m, 'leaf', .7, g(10), 6); patches(town_m, 'cured', .74, g(20), 7)
+    TOWN.append((OX - 10, OY - 8, OX + 370, OY + 216))
     put(mask_poly([(OX - 6, OY + 92 - 1.5), (OX + 366, OY + 92 - 1.5), (OX + 366, OY + 92 + 2.6), (OX - 6, OY + 92 + 2.6)], .3, g(6), 1), 'concrete')       # Main St sidewalks
     put(mask_poly([(OX - 6, OY + 105.4), (OX + 366, OY + 105.4), (OX + 366, OY + 109.5), (OX - 6, OY + 109.5)], .3, g(6), 2), 'concrete')
     for y in (36, 168): put(mask_line([(OX - 8, OY + y), (OX + 368, OY + y)], 7, .3, y, g(5)), 'asphalt')                                              # Oak St, Mill St
@@ -392,7 +409,7 @@ def plants(river, creek):
     for poly in ((185, 70, 335, 225), (352, 66, 476, 222), (202, 245, 346, 352)):
         for x in np.arange(poly[0] + 2, poly[2] - 2, 4.0):
             for y in np.arange(poly[1] + 3, poly[3] - 3, 8):
-                if splat[int(g(y)), int(g(x))] & 0x7f == MID['hop']: objects.append(dict(k='hoppole', x=round(x, 2), y=round(y, 2), w=.3, h=.3, rot=0)); col('wood', x - .14, y - .14, x + .14, y + .14)
+                if splat[int(g(y)), int(g(x))] & 0x7f == MID['hop']: objects.append(dict(k='hoppole', x=round(x, 2), y=round(y, 2), w=.3, h=.3, rot=0)); col('low', x - .14, y - .14, x + .14, y + .14)
     # vineyard rows 2 m apart: vines as low trees on wires
     for (x0, y0, x1, y1) in ((1152, 798, 1384, 888), (1102, 942, 1258, 1058)):
         for x in np.arange(x0 + 1, x1, 2.0):
@@ -408,7 +425,7 @@ def plants(river, creek):
                     tree(tx, ty, random.uniform(3.5, 5.5), random.choice(['cottonwood', 'willow', 'maple', 'cottonwood']))
     for x, y, r in ((1180, 250, 9), (1250, 420, 7), (905, 330, 8), (560, 560, 10), (1060, 620, 8), (640, 860, 7), (900, 940, 9), (330, 520, 11), (1330, 640, 8), (1280, 930, 10), (720, 300, 8)):
         for _ in range(random.randint(1, 4)): tree(x + random.uniform(-r, r), y + random.uniform(-r, r), random.uniform(3.5, 6), random.choice(['oak', 'oak', 'maple', 'fir']))
-        put(displace(((xs - g(x)) ** 2 + (ys - g(y)) ** 2) < g(r + 3) ** 2, 2, g(5), x), 'leaf')
+        pass
     # drainage ditch across the seed field: tall grass and a muddy bottom you can crouch in
     ditch = [(1015, 410), (1130, 411), (1250, 413), (1385, 430)]; put(mask_line(ditch, 3.2, .8, 900, g(6)), 'tall'); put(mask_line(ditch, 1.2, .4, 901, g(4)), 'mud')
     zone('Drainage ditch', 'ditch', [1015, 405, 1385, 435])
@@ -432,7 +449,48 @@ def tactical():
               dict(id='PATROL', post=[776, 300], members=[[774, 300, 90], [780, 306, 90]], patrol=[[776, 160], [776, 470], [1000, 532], [1240, 340], [1240, 215], [1000, 532], [776, 470]])]
     return ex, spawns, squads
 
-PLANT_KINDS = ['bush', 'bramble', 'fern', 'weeds', 'sapling', 'snag']
+def logic():
+    """Every patch of open ground gets a reason: wet low spots and stream margins go to mud, neglected edges and
+    verges to tall grass and wild wheat, the rest is rough pasture; leaf litter only falls under trees; gateways
+    and lane ends are trodden to mud. Only ground nobody placed on purpose is reworked."""
+    from scipy.ndimage import distance_transform_edt as edt
+    m = splat & 0x7f; ys, xs = np.mgrid[0:GH, 0:GW]
+    water = np.isin(m, [MID['shallow'], MID['deep']]); road = np.isin(m, [MID['asphalt'], MID['gravel'], MID['concrete']])
+    dW = edt(~water) * RES; dR = edt(~road) * RES
+    edges = np.zeros((GH, GW), bool); im = Image.new('L', (GW, GH), 0); d = ImageDraw.Draw(im)
+    for c in colliders:
+        if c.get('fence') or c.get('hedge'): x0, y0, x1, y1 = c['r']; d.rectangle([g(x0), g(y0), g(x1), g(y1)], fill=255)
+    dE = edt(np.asarray(im) == 0) * RES
+    hollow = fbm(xs, ys, g(90), 2001, 3)
+    wet = (np.clip(1 - dW / 30, 0, 1) * 0.75 + (hollow - 0.5) * 1.2 + 0.1) * SL('wetness')
+    wild = 0.52 + (fbm(xs, ys, g(45), 2002, 3) - 0.5) * 1.0 + np.clip(1 - dE / 6, 0, 1) * 0.35 + ((dR > 1.5) & (dR < 6)) * 0.3
+    for (x0, y0, x1, y1) in TOWN:                       # tidier toward the middle of town, fading out over ~40 m (no straight edge)
+        dx = np.maximum(np.maximum(g(x0) - xs, xs - g(x1)), 0); dy = np.maximum(np.maximum(g(y0) - ys, ys - g(y1)), 0)
+        wild -= 0.3 * np.clip(1 - np.hypot(dx, dy) * RES / 40, 0, 1)
+    wild = (wild - 0.42) * SL('overgrowth') + 0.42 + paint(1) * 0.35 - paint(2) * 0.45
+    wild[paint(3)] = 0
+    nat = ~fixed & ((splat & 0x80) == 0)
+    out = np.full((GH, GW), MID['pasture'], np.uint8)
+    out[wild > 0.56] = MID['cured']; out[wild > 0.7] = MID['tall']
+    out[(wet > 0.8) & (wild < 0.9)] = MID['mud']
+    splat[nat] = out[nat]
+    # trodden gateways at the ends of farm lanes and around buildings' back doors
+    for k, l in ROADS.items():
+        if not k.startswith('lane'): continue
+        for (x, y) in (l[0], l[-1]):
+            r_ = 3.0; blob = ((xs - g(x)) ** 2 + (ys - g(y)) ** 2) < g(r_) ** 2
+            blob = displace(blob, 1.2, g(4), int(x + y)); splat[blob & nat] = MID['mud']
+    # leaf litter falls under each crown, drifting a little downwind (east-southeast)
+    im = Image.new('L', (GW, GH), 0); d = ImageDraw.Draw(im)
+    for t in trees:
+        if t['k'] in ('vine', 'hazel'): continue
+        cx, cy, r_ = t['x'] + 0.5, t['y'] + 0.3, t['r'] * 0.7; d.ellipse([g(cx - r_), g(cy - r_), g(cx + r_), g(cy + r_)], fill=255)
+    leaf = displace(np.asarray(im) > 0, 1.0, g(3), 2003) & (fbm(xs, ys, g(4), 2004) > 0.48)
+    lawnish = np.isin(splat & 0x7f, [MID['lawn'], MID['pasture'], MID['cured'], MID['tall']]) & ((splat & 0x80) == 0)
+    splat[leaf & (nat | lawnish)] = MID['leaf']
+    print('logic pass: wet', round(float((out == MID['mud']).mean()), 3), 'wild', round(float((out >= MID['cured']).mean()), 3))
+
+PLANT_KINDS = ['bush', 'bramble', 'fern', 'weeds', 'sapling', 'snag', 'grass', 'wheat']
 plants_ = []
 def wild():
     """Overgrowth: a 'neglect' value per 0.5 m cell (high along banks, fences, ditches, empty lots, yards, the FOB wall, the rail line;
@@ -453,25 +511,112 @@ def wild():
     W_ = np.clip(near * (0.55 + base) + edge * 0.6 * near.clip(0.15, 1) / 0.6, 0, 1.4)
     no = np.isin(m, [MID[k] for k in ('asphalt', 'concrete', 'deep', 'shallow', 'plowed', 'hop', 'vine', 'stubble', 'ruts')]) | ((splat & 0x80) > 0)
     W_[no] = 0
+    # the logic pass decided where the land went wild: tall grass and wild wheat ground grow clumps everywhere on them
+    W_ = W_ + (m == MID['tall']) * 0.45 + (m == MID['cured']) * 0.25 + (m == MID['pasture']) * 0.14   # even rough pasture has the odd clump
+    W_ = (W_ * (0.5 + 0.5 * SL('overgrowth'))) + paint(1) * 0.3 - paint(2) * 0.4; W_[paint(3)] = 0; W_[no] = 0
     rng = np.random.default_rng(77); n = 0
     cand = np.argwhere(W_ > 0.42)
-    pick = cand[rng.random(len(cand)) < (W_[cand[:, 0], cand[:, 1]] - 0.42) * 0.11]
+    pick = cand[rng.random(len(cand)) < (W_[cand[:, 0], cand[:, 1]] - 0.42) * 0.16]
+    th, tr_ = 0.3 * SL('thickets'), SL('trees')
     for cy, cx in pick:
         x, y = (cx + rng.random()) * RES, (cy + rng.random()) * RES; w = W_[cy, cx]; mat = MATS[m[cy, cx]]
         r = rng.random()
-        if mat == 'bramble' or (w > 1.0 and r < .35): k, rad = 'bramble', rng.uniform(1.0, 2.2)
-        elif r < .38: k, rad = 'bush', rng.uniform(0.6, 1.3)
-        elif r < .6: k, rad = 'weeds', rng.uniform(0.35, 0.7)
-        elif r < .8: k, rad = 'fern', rng.uniform(0.35, 0.6)
-        elif r < .95: k, rad = 'sapling', rng.uniform(0.9, 1.6)
+        # mostly things you walk straight through (grass, wild wheat, weeds, ferns, light bushes); thickets are the exception
+        if (mat == 'bramble' and r < 0.6) or (w > 1.05 and r < th * 0.5): k, rad = 'bramble', rng.uniform(1.0, 2.0)
+        elif r < .34: k, rad = 'grass', rng.uniform(0.45, 0.9)
+        elif r < .52: k, rad = 'wheat', rng.uniform(0.45, 0.85)
+        elif r < .66: k, rad = 'bush', rng.uniform(0.6, 1.2)
+        elif r < .78: k, rad = 'weeds', rng.uniform(0.35, 0.7)
+        elif r < .88: k, rad = 'fern', rng.uniform(0.35, 0.6)
+        elif r < .88 + 0.1 * tr_: k, rad = 'sapling', rng.uniform(0.9, 1.6)
         else: k, rad = 'snag', rng.uniform(0.25, 0.4)
         plants_.append([PLANT_KINDS.index(k), round(x * 10), round(y * 10), round(rad * 10)]); n += 1
         if k == 'snag': col('wood', x - .12, y - .12, x + .12, y + .12, tree=1)
         if k == 'sapling' and rad > 1.3: col('brick', x - .07, y - .07, x + .07, y + .07, tree=1)
     # extra trees where it's wildest, so overgrown corners have some height to them
-    for cy, cx in cand[rng.random(len(cand)) < (W_[cand[:, 0], cand[:, 1]] - 0.8).clip(0) * 0.004]:
+    for cy, cx in cand[rng.random(len(cand)) < (W_[cand[:, 0], cand[:, 1]] - 0.8).clip(0) * 0.004 * tr_]:
         x, y = (cx + .5) * RES, (cy + .5) * RES; tree(x, y, rng.uniform(2.8, 5), rng.choice(['maple', 'oak', 'fir', 'cottonwood', 'willow']))
     print('plants', n)
+
+STORY = ['car', 'camp', 'blind', 'grave', 'drone', 'bales', 'pen', 'mailbox', 'bag', 'foxholes', 'sign', 'tractor', 'pivot', 'pole']
+def micro():
+    """Small story spots across open land, about one every 40-60 m, each placed where it makes sense; about 1 in 4 holds loot."""
+    from scipy.ndimage import distance_transform_edt as edt
+    m = splat & 0x7f; rng = np.random.default_rng(91)
+    road = np.isin(m, [MID['asphalt'], MID['gravel'], MID['ruts']]); dR = edt(~road) * RES
+    bad = np.isin(m, [MID[k] for k in ('asphalt', 'concrete', 'deep', 'shallow', 'cobble', 'hop', 'vine')]) | ((splat & 0x80) > 0)
+    occ = Image.new('L', (GW, GH), 0); od = ImageDraw.Draw(occ)
+    for c in colliders: x0, y0, x1, y1 = c['r']; od.rectangle([g(x0) - 2, g(y0) - 2, g(x1) + 2, g(y1) + 2], fill=255)
+    bad |= np.asarray(occ) > 0; bad |= paint(3)
+    for (x0, y0, x1, y1) in TOWN: bad[int(g(y0)):int(g(y1)), int(g(x0)):int(g(x1))] = True
+    spacing = 50 / max(0.3, SL('story')) ** 0.5; placed = []; n = 0
+    for gy in np.arange(10, H - 10, spacing * 0.8):
+        for gx in np.arange(10, W - 10, spacing * 0.8):
+            x, y = gx + rng.uniform(-spacing * .4, spacing * .4), gy + rng.uniform(-spacing * .4, spacing * .4)
+            cx, cy = int(g(x)), int(g(y))
+            if not (0 <= cx < GW and 0 <= cy < GH) or bad[cy, cx]: continue
+            boost = 3 if paint(4)[cy, cx] else 1
+            if rng.random() > 0.55 * boost: continue
+            dr = dR[cy, cx]; mat = MATS[m[cy, cx]]
+            if dr < 6: kind = rng.choice(['car', 'car', 'mailbox', 'sign', 'bag'])
+            elif mat in ('duff', 'leaf', 'bramble'): kind = rng.choice(['blind', 'camp', 'grave'])
+            elif mat in ('plowed', 'stubble'): kind = rng.choice(['bales', 'pivot', 'tractor', 'drone', 'foxholes'])
+            elif mat == 'orchard': kind = rng.choice(['camp', 'bag', 'grave', 'bales'])
+            else: kind = rng.choice(['camp', 'grave', 'drone', 'bales', 'pen', 'foxholes', 'tractor', 'bag', 'car'])
+            spot(kind, x, y, rng); n += 1
+    # two power-line corridors along the main roads, a pole every 35 m, some leaning
+    for k in ('hollis', 'hw'):
+        line_ = ROADS[k]; acc = 0
+        for (x0, y0), (x1, y1) in zip(line_, line_[1:]):
+            L = math.hypot(x1 - x0, y1 - y0); acc += L
+            if acc >= 35:
+                acc = 0; nx, ny = -(y1 - y0) / L, (x1 - x0) / L; px, py = x1 + nx * 7, y1 + ny * 7
+                if 0 < px < W and 0 < py < H and not bad[int(g(py)), int(g(px))]:
+                    objects.append(dict(k='pole', x=round(px, 2), y=round(py, 2), w=.3, h=.3, rot=round(float(rng.uniform(-12, 12)), 1))); col('wood', px - .14, py - .14, px + .14, py + .14)
+    print('story spots', n)
+
+def spot(kind, x, y, rng):
+    a = float(rng.uniform(0, 360)); L = lambda name, k2, ox=0, oy=0: loot.append(dict(name=name, kind=k2, x=round(x + ox, 2), y=round(y + oy, 2), lv=0, b='story'))
+    lootit = rng.random() < 0.25 * (1.4 if kind in ('camp', 'drone', 'grave', 'bag', 'blind') else 1)
+    if kind == 'car':
+        obj(rng.choice(['sedan', 'pickup', 'burned']), x, y, 1.8, 4.6, a)
+        if lootit: L('Car trunk', 'trunk')
+    elif kind == 'camp':
+        obj('firering', x, y, 1.0, 1.0, 0, solid=False); obj('bedroll', x + 1.6, y + .4, .8, 2.0, a, solid=False); obj('tarp', x - 1.8, y - .6, 2.6, 2.2, a, solid=False)
+        if lootit: L('Rucksack', 'wardrobe', 1.6, -.6)
+    elif kind == 'blind':
+        obj('blind', x, y, 1.6, 1.6, a, m='wood')
+        if lootit: L('Ammo tin', 'military')
+    elif kind == 'grave':
+        obj('grave', x, y, 1.0, 2.2, a, solid=False); obj('cross', x, y - 1.4, .6, .2, 0, solid=False)
+        if lootit: L('Rifle on the grave', 'military')
+    elif kind == 'drone':
+        obj('drone', x, y, 2.2, 1.6, a, solid=False)
+        for _ in range(5): obj('debris', x + rng.uniform(-4, 4), y + rng.uniform(-4, 4), .3, .2, float(rng.uniform(0, 360)), solid=False)
+        if lootit or rng.random() < .5: L('Drone wreck', 'military')
+    elif kind == 'bales':
+        for i in range(int(rng.integers(3, 7))): obj('haybale', x + (i % 3) * 1.7 + rng.uniform(-.2, .2), y + (i // 3) * 1.7, 1.6, 1.6, m='low')
+    elif kind == 'pen':
+        for (ax, ay, bx, by) in ((x - 4, y - 4, x + 4, y - 4), (x + 4, y - 4, x + 4, y + 4), (x + 4, y + 4, x - 4, y + 4), (x - 4, y + 4, x - 4, y - 4)): fence(ax, ay, bx, by, 'wire', gap=.5)
+        for _ in range(3): obj('bones', x + rng.uniform(-3, 3), y + rng.uniform(-3, 3), .6, .3, float(rng.uniform(0, 360)), solid=False)
+    elif kind == 'mailbox':
+        for i in range(int(rng.integers(2, 5))): obj('mailbox', x + i * .5, y, .35, .25, 0, m='low')
+    elif kind == 'bag':
+        obj('bag', x, y, .7, .5, a, solid=False); L('Dropped bag', 'wardrobe')
+    elif kind == 'foxholes':
+        for i in range(3):
+            fx, fy = x + math.cos(math.radians(a)) * i * 4, y + math.sin(math.radians(a)) * i * 4; obj('foxhole', fx, fy, 1.6, 1.0, a, solid=False)
+            obj('sandbag', fx + math.cos(math.radians(a + 90)) * 1.1, fy + math.sin(math.radians(a + 90)) * 1.1, 1.6, .6, a, m='low')
+        if lootit: L('Foxhole cache', 'military')
+    elif kind == 'sign':
+        obj('sign', x, y, 1.8, .2, a, m='low')
+    elif kind == 'tractor':
+        obj('tractor', x, y, 2.4, 4, a); obj('burnmark', x, y, 6, 6, 0, solid=False)
+    elif kind == 'pivot':
+        L_ = float(rng.uniform(30, 60)); objects.append(dict(k='pivot', x=round(x, 2), y=round(y, 2), w=L_, h=.5, rot=round(a, 1)))
+        for i in range(0, int(L_), 12): px, py = x + math.cos(math.radians(a)) * i, y + math.sin(math.radians(a)) * i; col('low', px - .3, py - .3, px + .3, py + .3)
+    elif kind == 'pole':
+        pass
 
 def plant_sprites():
     """A few top-down plant sprites at 96 px/m, reused everywhere (scaled and rotated per plant)."""
@@ -503,6 +648,15 @@ def plant_sprites():
             d.line([c0 + math.cos(a) * L * .2, c0 + math.sin(a) * L * .2, x, y], fill=col_ + (255,), width=3)
             if r.random() < .25: d.ellipse([x - 5, y - 5, x + 5, y + 5], fill=(214, 196, 140, 255))
         return im
+    def tuft(R_, seed, cols_, heads=False):
+        """A clump of tall grass or wild wheat seen from above: blades fanning out from a dense centre."""
+        S_ = 2 * R_ + 8; im = Image.new('RGBA', (S_, S_), (0, 0, 0, 0)); d = ImageDraw.Draw(im); r = np.random.default_rng(seed); c0 = S_ / 2
+        for _ in range(260):
+            a = r.uniform(0, 6.28); L = R_ * (r.random() ** 0.6) * .92; x, y = c0 + math.cos(a) * L, c0 + math.sin(a) * L
+            b = r.uniform(0, 6.28); bl = r.uniform(8, 20); col_ = cols_[r.integers(0, len(cols_))]
+            d.line([x, y, x + math.cos(b) * bl, y + math.sin(b) * bl], fill=col_ + (255,), width=int(r.integers(2, 4)))
+            if heads and r.random() < .18: d.ellipse([x - 3, y - 5, x + 3, y + 5], fill=(214, 194, 132, 255))
+        return im
     def snag(seed):
         S_ = M(1.4); im = Image.new('RGBA', (S_, S_), (0, 0, 0, 0)); d = ImageDraw.Draw(im); r = np.random.default_rng(seed); c0 = S_ / 2
         for _ in range(5): a = r.uniform(0, 6.28); L = r.uniform(30, 60); d.line([c0, c0, c0 + math.cos(a) * L, c0 + math.sin(a) * L], fill=(86, 72, 58, 255), width=6)
@@ -513,6 +667,8 @@ def plant_sprites():
                 fern=[fronds(M(0.55), s_, c_) for s_, c_ in ((7, '#4a6a34'), (8, '#8a7a3a'), (9, '#5a7038'))],
                 weeds=[weeds(M(0.6), s_) for s_ in (10, 11, 12)],
                 sapling=[canopy(1.2, 200 + s_, 'maple') for s_ in (1, 2)],
+                grass=[tuft(M(0.8), s_, ((110, 130, 64), (140, 150, 76), (90, 110, 56), (170, 160, 90))) for s_ in (21, 22, 23)],
+                wheat=[tuft(M(0.75), s_, ((196, 170, 96), (214, 190, 120), (170, 146, 80), (150, 140, 76)), heads=True) for s_ in (24, 25, 26)],
                 snag=[snag(13)])
     for k, ims in sets.items():
         for i, im in enumerate(ims): im.save(f'{OUT}/plants/{k}_{i}.png', optimize=True)
@@ -533,7 +689,7 @@ def canopies():
 def fir(r, seed):
     R_ = M(r); S_ = 2 * R_ + 8; Y, X = np.mgrid[0:S_, 0:S_]; cx = cy = S_ / 2; ang = np.arctan2(Y - cy, X - cx); dist = np.hypot(X - cx, Y - cy)
     spikes = 0.82 + 0.16 * np.abs(np.sin(ang * 7 + seed)) + (vnoise(X, Y, 6, seed) - .5) * .3; m = dist < R_ * spikes
-    tier = (np.sin(dist / 9 + seed) * .5 + .5) * .3 + (1 - dist / R_) * .5
+    tier = fbm(X + seed * 50, Y, 10, seed, 3) * .35 + (1 - dist / R_) * .5            # lumpy boughs, brighter toward the top
     c = hx('#2f4232')[None, None] * (0.55 + tier[..., None] * 0.9 + (rnd(X, Y, seed) > .85)[..., None] * .2)
     a = np.zeros((S_, S_, 4), np.uint8); a[..., :3] = np.clip(c, 0, 255); a[..., 3] = np.where(m, 255, 0); return Image.fromarray(a)
 def vine(seed):
@@ -546,13 +702,14 @@ def vine(seed):
 if __name__ == '__main__':
     import sys
     if 'tiles' in sys.argv: bake_tiles(); canopies()
-    river, creek = land(); roads(); town(); rural(); plants(river, creek); wild()
+    river, creek = land(); roads(); town(); rural(); plants(river, creek); logic(); wild(); micro()
     plantKinds = plant_sprites()
     for name, r in AREAS: zone(name, 'area', r)
     ex, spawns, squads = tactical()
     Image.fromarray(splat, 'L').save(f'{OUT}/splat.png', optimize=True)
     world = dict(w=W, h=H, res=RES, mats=MATS, tile=TILE, roofs=list(ROOFS), splat='willamette/splat.png', buildings=buildings, colliders=colliders, windows=windows, doors=doors,
-                 stairs=stairs_, trees=trees, plants=plants_, plantKinds=plantKinds, plantNames=PLANT_KINDS, objects=objects, zones=zones, loot=loot, extracts=ex, spawns=spawns, squads=squads,
+                 stairs=stairs_, trees=trees, plants=__import__('base64').b64encode(np.array(plants_, np.int16).tobytes()).decode(), plantKinds=plantKinds, plantNames=PLANT_KINDS, wildlife=SL('wildlife'),
+                 soft={k: (1.7 if k in ('pasture', 'cured', 'tall', 'mud', 'leaf', 'lawn', 'bramble', 'duff', 'stubble') else 0.35 if k in ('asphalt', 'concrete', 'gravel') else 0.8) for k in MATS}, objects=objects, zones=zones, loot=loot, extracts=ex, spawns=spawns, squads=squads,
                  treeKinds={k: len([f for f in os.listdir(f'{OUT}/trees') if f.startswith(k + '_')]) for k in ('maple', 'oak', 'cottonwood', 'willow', 'hazel', 'fir', 'vine')})
     json.dump(world, open(f'{OUT}/world.json', 'w'), separators=(',', ':'), default=lambda o: o.item() if hasattr(o, 'item') else str(o))
     print('buildings', len(buildings), 'colliders', len(colliders), 'trees', len(trees), 'objects', len(objects), 'loot', len(loot), 'doors', len(doors), 'windows', len(windows))

@@ -154,6 +154,12 @@ def house(id, name, plan, story):
         f.p('F', 1, .5, 1.6, .6, 'porch swing'); sofa(f, .4, 2.5, 2.2); f.p('S', 3.6, 5.6, 1.6, 1, 'rug, toys'); table(f, 6.6, 3.4, 1.6, .9, 4, set_=True)
         counter(f, 4.2, 12.3, 5.6, .6, 'counter'); f.p('L', 9.2, 7.3, .7, .7, 'pantry'); bed(f, .3, 7.4); f.p('L', 3.1, 9.6, .8, 1.2, 'dresser')
         f.stair(8.4, 8, 1.4, 3, 'UP · attic')
+        # the attic: one long low room under the roof, boxes and whatever the family kept
+        a = b.floor('Attic', 10, 13)
+        a.room('Attic', 1, 2, 9, 11, 'plank').room('Attic stair', 8, 7.5, 2, 4, 'plank')
+        a.win(1, 7, 'v', 1.0).win(10, 4, 'v', 1.0, broken=True)
+        a.stair(8.4, 8, 1.4, 3, 'DOWN'); a.p('L', 1.4, 2.4, 1.4, .8, 'trunk'); a.p('L', 1.4, 11.6, 1.2, 1, 'boxes'); a.p('F', 4, 2.4, 2.4, .9, 'old mattress')
+        a.p('S', 4.4, 9.8, 2.2, 2, 'christmas boxes'); a.p('D', 6.6, 3.4, 1.6, 1.4, 'insulation, droppings')
     else:   # 'bungalow'
         f = b.floor('Ground', 9, 9)
         f.room('Living', 0, 0, 5, 5, 'carpet').room('Kitchen', 5, 0, 4, 5, 'lino').room('Bed', 0, 5, 5, 4, 'carpet').room('Bath', 5, 5, 4, 4, 'tile')
@@ -194,6 +200,12 @@ f.room('Drive bay', 8, 0, 8, 14, 'dirt').room('Stalls', 0, 0, 8, 14, 'dirt').roo
 f.door(10, 0, 'h', 4, ext=True).door(10, 14, 'h', 4, ext=True).door(8, 6, 'v', 1.2).door(16, 6, 'v', 1.2)
 for i in range(4): f.p('F', .4, .6 + i * 3.4, 3.4, 2.8, 'stall')
 f.p('V', 9, 3, 2.4, 6, 'truck under hay'); f.p('L', 17, 1, 6, .7, 'tool wall'); f.p('L', 21, 10, 2, 1, 'fuel cans'); f.stair(6, 11, .8, 2.6, 'LADDER')
+f = b.floor('Hay loft', 24, 14)     # lofts over the stalls and the workshop, a plank catwalk across the open drive bay
+f.room('Hay loft', 0, 0, 8, 14, 'plank').room('Catwalk', 8, 6, 8, 1.4, 'plank').room('Workshop loft', 16, 0, 8, 14, 'plank')
+f.win(0, 6, 'v', 2.0).win(24, 6, 'v', 1.4, broken=True)
+f.stair(6, 11, .8, 2.6, 'LADDER DOWN')
+for i in range(3): f.p('F', .5, .6 + i * 1.6, 3.2, 1.3, 'hay bales')
+f.p('W', 1, 5.4, 1.6, 1.8, 'hide in the hay: rifle rest'); f.p('L', 4.4, .6, 1.2, .8, 'crate'); f.p('L', 21.6, 11.8, 1.6, 1, 'footlocker'); f.p('S', 17, 1, 3, 2, 'old tack, harness')
 B.append(b)
 
 # ======================================================================================================== OUTLYING POIs
@@ -203,6 +215,10 @@ f = b.floor('Ground', 30, 16)
 f.room('Bins', 0, 0, 10, 16, 'conc').room('Head house base', 10, 0, 6, 16, 'conc').room('Office', 16, 0, 8, 7, 'vinyl').room('Scale house', 24, 0, 6, 7, 'conc').room('Loading shed', 16, 7, 14, 9, 'conc')
 f.door(16, 3, 'v', .9).door(24, 3, 'v', .9).door(30, 3, 'v', .9, ext=True).door(18, 16, 'h', 4, ext=True).door(12, 16, 'h', 1, ext=True)
 f.stair(11, 1, 4, 4, 'UP · 32 m'); f.p('L', 17, 1, 2, 1, 'desk'); f.p('S', 23.4, 1, .4, 4, 'price board'); f.p('V', 19, 9, 3, 6, 'grain truck'); f.p('W', 26, 10, 3, 1.4, 'sandbag nest')
+f = b.floor('Head house · 32 m', 30, 16)      # the top of the stair tower: windows on every side, a view over the whole valley
+f.room('Head house', 10, 0, 6, 9, 'conc')
+f.win(10, 6, 'v', 2.2).win(16, 6, 'v', 2.2).win(11, 9, 'h', 3.6, broken=True).win(11.5, 0, 'h', 1.2)
+f.stair(11, 1, 4, 4, 'DOWN'); f.p('W', 10.4, 5.4, 1.6, 2.6, 'sniper nest: sandbags'); f.p('L', 14.2, 5.6, 1.4, .9, 'ammo crate'); f.p('X', 13.6, 7.6, 2, 1, 'grain leg machinery')
 B.append(b)
 
 b = Building('kiln', 'Hollis hop kiln', 'industrial', ['Two drying floors under the cupolas, slatted, so you see light and shapes through the gaps.',
@@ -213,6 +229,10 @@ f.door(12, 6, 'v', 2.4).door(4, 14, 'h', 2, ext=True).door(22, 4, 'v', 2.4, ext=
 f.p('X', 1, 1, 4, 4, 'furnace'); f.p('X', 7, 1, 4, 4, 'furnace')
 for i in range(4): f.p('F', 13 + (i % 2) * 4.4, 1 + (i // 2) * 6, 3.8, 4.6, 'hop bales')
 f.stair(1, 10, 1.2, 3.4, 'UP · drying floor')
+f = b.floor('Drying floor', 22, 14)      # slatted floors over the furnaces
+f.room('Drying floor', 0, 0, 12, 14, 'plank')
+f.win(0, 5, 'v', 1.4).win(5, 0, 'h', 1.4, broken=True)
+f.stair(1, 10, 1.2, 3.4, 'DOWN'); f.p('F', 3, 1, 8, 3, 'hop drying slats'); f.p('F', 3, 5.5, 8, 3, 'hop drying slats'); f.p('L', 9.8, 11.6, 1.6, 1.2, 'burlap sacks'); f.p('S', 3.4, 10, 3, 2, 'rakes, scoops')
 B.append(b)
 
 b = Building('fob', 'Old Coalition FOB', 'military', ['Abandoned in a hurry two winters ago: a kettle on a stove, cots, a whiteboard of call signs.',

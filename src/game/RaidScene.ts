@@ -255,7 +255,17 @@ export class RaidScene extends Phaser.Scene {
   private nearSight(x: number, y: number, r: number) { return this.near(x, y, r).filter((s) => s.id !== 'tree'); }
   private nearView(x: number, y: number, r: number) { return this.near(x, y, r).filter((s) => s.id !== 'tree' && s.m !== 'foliage'); }
   /** Which floor the player is on: 0 ground, 1 upstairs, -1 basement. */
-  private changeLevel(to: number) { this.lv = to; this.rebuildSolids(true); this.say(to > 0 ? 'Upstairs' : to < 0 ? 'Below ground' : 'Ground floor'); sfxDoor(false); }
+  private surfaceCond: Conditions | null = null;
+  private changeLevel(to: number) {
+    this.lv = to; this.rebuildSolids(true); sfxDoor(false);
+    // below ground there's no daylight: only the faint light down the stairs and whatever light you brought
+    if (to < 0 && !this.surfaceCond) {
+      this.surfaceCond = this.cond;
+      this.cond = { ...this.cond, label: 'BELOW GROUND · DARK', range: 3.2, fade: 0.2, inside: 0x161a22, outside: 0x020203, torch: 0xf4e8d2, enemySpot: 0.35, rain: false };
+      this.lit.c = this.cond;
+    } else if (to >= 0 && this.surfaceCond) { this.cond = this.surfaceCond; this.surfaceCond = null; this.lit.c = this.cond; }
+    this.say(to > 0 ? 'Upstairs' : to < 0 ? (this.torch ? 'Below ground' : 'Pitch dark down here · L for your flashlight') : 'Ground floor');
+  }
   private drawStatic() {
     return;
     const g = this.decals, [rx, ry] = [0, 0];
@@ -734,6 +744,8 @@ export class RaidScene extends Phaser.Scene {
   // ------------------------------------------------------------------ the frame
   update(_: number, deltaMs: number) {
     if (this.over) return;
+    // upstairs and below ground, people and effects draw above that floor's picture
+    this.rig.setDepth(this.lv !== 0 ? 26 : 11); this.fxg.setDepth(this.lv !== 0 ? 26.5 : 12);
     this.stream.update(this.cameras.main, this.x, this.y, this.lv); this.post.update(Math.min(0.05, deltaMs / 1000), this.stream.wind);
     if (!this.started) { this.cameras.main.centerOn(this.x * PPM, this.y * PPM); return; }
     const p = this.input.activePointer; p.updateWorldPoint(this.cameras.main);
@@ -1006,7 +1018,7 @@ export class RaidScene extends Phaser.Scene {
         const visible = same && this.canSeePt(a.x, a.y);
         f.vis += ((visible ? 1 : 0) - f.vis) * Math.min(1, dt * 10);
         const inB = this.roofs.findIndex((r) => inRect(a.x, a.y, r.inside));
-        f.s.setAlpha(f.vis).setDepth(inB >= 0 && visible && !inRect(this.x, this.y, this.roofs[inB].inside) ? 21 : 10);
+        f.s.setAlpha(f.vis).setDepth(this.lv !== 0 ? 25.5 : inB >= 0 && visible && !inRect(this.x, this.y, this.roofs[inB].inside) ? 21 : 10);
         if (!a.alive) continue;
         f.blind = Math.max(0, f.blind - dt); f.supp -= dt;
         // ---- what they sense of you
@@ -1212,8 +1224,8 @@ export class RaidScene extends Phaser.Scene {
     }
   }
   private drawLight(vx0: number, vy0: number) {
-    const c = this.cond, half = (this.ads > 0.5 ? 38 : 55) * D2R, soft = 14 * D2R, torch = this.torch && c.torch > 0;
-    const beamRange = this.light === 'night' ? 24 : 16, beamHalf = 20 * D2R, reach = Math.max(c.range, beamRange) + 2;
+    const dark = this.light === 'night' || this.lv < 0, c = this.cond, half = (this.ads > 0.5 ? 38 : 55) * D2R, soft = 14 * D2R, torch = this.torch && c.torch > 0;
+    const beamRange = dark ? 24 : 16, beamHalf = 20 * D2R, reach = Math.max(c.range, beamRange) + 2;
     const sol = this.nearView(vx0, vy0, reach), sm = this.smokes.length > 0;
     const smoke = (a: number, r: number) => (sm ? Math.min(r, smokeRange(this.smokes, vx0, vy0, a)) : r);
     const range = (a: number) => smoke(a, torch && Math.abs(wrapAngle(a - this.facing)) < beamHalf ? Math.max(c.range, beamRange) : c.range);
@@ -1224,8 +1236,8 @@ export class RaidScene extends Phaser.Scene {
     const wide = visibility(sol, vx0, vy0, this.facing, half + soft, (a) => smoke(a, c.range), 170).slice(1);
     L.cone(vx0, vy0, wide, Math.round(170 * soft / (2 * (half + soft))) + 2, c.range);
     L.cone(vx0, vy0, this.nearPoly.slice(1), 14, 6.5, 0.85);
-    L.ring(vx0, vy0, this.circ, this.light === 'night' ? 0.6 : 0.85);
-    if (torch) L.beam(vx0, vy0, visibility(sol, vx0, vy0, this.facing, beamHalf, (a) => smoke(a, beamRange), 60).slice(1), beamRange, this.light === 'night' ? 1 : 0.6);
+    L.ring(vx0, vy0, this.circ, dark ? 0.6 : 0.85);
+    if (torch) L.beam(vx0, vy0, visibility(sol, vx0, vy0, this.facing, beamHalf, (a) => smoke(a, beamRange), 60).slice(1), beamRange, dark ? 1 : 0.6);
     for (const f of this.foes) if (f.torch && f.a.alive && !f.gone && f.a.lv === this.lv && Math.abs(f.a.x - vx0) < 45 && Math.abs(f.a.y - vy0) < 30) {
       const fs = this.nearView(f.a.x, f.a.y, 18);
       L.beam(f.a.x, f.a.y, visibility(fs, f.a.x, f.a.y, f.a.facing, 18 * D2R, () => 16, 22).slice(1), 16, 0.75);
