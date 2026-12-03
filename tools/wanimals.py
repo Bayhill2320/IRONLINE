@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 PPM = 96; SS = 4; K = PPM * SS
-OUT = '/home/claude/art/out/animals'
+OUT = os.environ.get('ANIMALS_OUT', '/home/claude/art/out/animals')
 LIGHT = np.array([-0.55, -0.6, 0.58]); LIGHT = LIGHT / np.linalg.norm(LIGHT)
 
 
@@ -132,18 +132,22 @@ def deer(frame, buck=False):
             prof((0, .12), (.25, .22), (.5, .2), (.8, .24), (1, .16)), coat(base, spine, (146, 108, 72), rump), 0, 1)
     cv.blob(x0 - 0.02, cy, 0.07, 0.04, 0, 0.2, (36, 30, 26), 0.06)                          # black tail on top of the pale rump
     # neck and head: carried up and forward; lowered a little when grazing (idle)
-    hy = cy + (0.05 if frame == 'idle' else 0)
+    graze = frame == 'graze'
+    hy = cy + (0.05 if frame == 'idle' else 0.03 if graze else 0)
     nx = x0 + 1.22 * st
-    cv.tube([(nx, cy), (nx + 0.2, (cy + hy) / 2), (nx + 0.35, hy)], prof((0, .1), (1, .06)), prof((0, .24), (1, .3)), coat(base, spine), 0.02)
-    hx = nx + 0.36
-    cv.tube([(hx - 0.05, hy), (hx + 0.12, hy), (hx + 0.24, hy)], prof((0, .065), (.4, .07), (.85, .04), (1, .02)), prof((0, .32), (.5, .3), (1, .26)),
+    # grazing: the neck reaches forward and down, so from above it looks longer and the head sits low, nose in the grass
+    reach, nh, hh = (0.5, prof((0, .24), (.5, .16), (1, .07)), prof((0, .08), (.5, .06), (1, .04))) if graze else (0.35, prof((0, .24), (1, .3)), prof((0, .32), (.5, .3), (1, .26)))
+    cv.tube([(nx, cy), (nx + reach * 0.57, (cy + hy) / 2), (nx + reach, hy)], prof((0, .1), (1, .06)), nh, coat(base, spine), 0.02)
+    hx = nx + reach + 0.01
+    cv.tube([(hx - 0.05, hy), (hx + 0.12, hy), (hx + 0.24, hy)], prof((0, .065), (.4, .07), (.85, .04), (1, .02)), hh,
             coat((118, 88, 60), (90, 68, 48), None, lambda T, v: (T > 0.88, (36, 30, 28))), 0.02)
     for s in (-1, 1):                                                                         # ears: big, angled out
-        cv.blob(hx - 0.03, hy + s * 0.09, 0.075, 0.035, s * 0.75, 0.36, (150, 114, 82), 0.0)
+        cv.blob(hx - 0.03, hy + s * 0.09, 0.075, 0.035, s * 0.75, 0.1 if graze else 0.36, (150, 114, 82), 0.0)
     if buck:
+        g = 0.3 if graze else 0.0
         for s in (-1, 1):
-            cv.tube([(hx, hy + s * 0.03), (hx - 0.05, hy + s * 0.14), (hx + 0.05, hy + s * 0.22)], prof((0, .012), (1, .008)), prof((0, .42), (1, .44)), solid((196, 178, 150)), 0.0, 0)
-            cv.tube([(hx - 0.04, hy + s * 0.12), (hx + 0.08, hy + s * 0.12)], prof((0, .01), (1, .007)), prof((0, .43), (1, .45)), solid((196, 178, 150)), 0.0, 0)
+            cv.tube([(hx, hy + s * 0.03), (hx - 0.05, hy + s * 0.14), (hx + 0.05, hy + s * 0.22)], prof((0, .012), (1, .008)), prof((0, .42 - g), (1, .44 - g)), solid((196, 178, 150)), 0.0, 0)
+            cv.tube([(hx - 0.04, hy + s * 0.12), (hx + 0.08, hy + s * 0.12)], prof((0, .01), (1, .007)), prof((0, .43 - g), (1, .45 - g)), solid((196, 178, 150)), 0.0, 0)
     return cv.render()
 
 
@@ -255,8 +259,8 @@ def dog(c, frame):
 
 def build():
     os.makedirs(OUT, exist_ok=True); sheet = {}
-    for f in ('idle', 'walkA', 'walkB', 'run', 'dead'): sheet[f'deer_{f}'] = deer(f)
-    for f in ('idle', 'walkA', 'run'): sheet[f'buck_{f}'] = deer(f, buck=True)
+    for f in ('idle', 'graze', 'walkA', 'walkB', 'run', 'dead'): sheet[f'deer_{f}'] = deer(f)
+    for f in ('idle', 'graze', 'walkA', 'walkB', 'run', 'dead'): sheet[f'buck_{f}'] = deer(f, buck=True)
     for f in ('idle', 'walkA', 'walkB', 'run', 'dead'): sheet[f'rabbit_{f}'] = rabbit(f)
     for k in ('crow', 'goose'):
         for f in ('idle', 'walkA', 'walkB', 'flyA', 'flyB', 'dead'): sheet[f'{k}_{f}'] = bird(k, f)

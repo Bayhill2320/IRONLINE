@@ -223,7 +223,7 @@ function idleAtPost(a: Agent, sq: Squad, living: Agent[], w: AIWorld, dt: number
 }
 
 function look(a: Agent, w: AIWorld, dt: number, it: Intent) {
-  a.lookT -= dt; if (a.lookT <= 0) { a.lookT = 1.2 + w.rand() * 1.5; a.lookA = a.facing + (w.rand() - 0.5) * 2.6; }
+  a.lookT -= dt; if (a.lookT <= 0) { a.lookT = 2.5 + w.rand() * 2.5; a.lookA = a.facing + (w.rand() - 0.5) * 1.6; }
   it.face = a.lookA;
 }
 
@@ -232,19 +232,22 @@ function combat(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld, dt: n
   const sees = s.sees && a.aware >= 1, threat: Pt = [k.x, k.y], since = w.time - (a.lastKnown?.t ?? -99);
   it.face = Math.atan2(k.y - a.y, k.x - a.x);
   // keep a cover spot relative to where the threat is
+  // 0.6.5 calm-down: commit to a cover spot; only give it up when it's really been flanked (and not every second)
+  a.coverT += dt;
   if (a.thinkT <= 0) {
-    a.thinkT = 1.2 + w.rand() * 0.6;
-    if (!a.cover || !covered(w.solids, threat, a.cover) || dist(a, threat) < 3) { a.cover = findCover(w, a, threat); a.coverT = 0; }
+    a.thinkT = 2.5 + w.rand() * 1.5;
+    const lost = !a.cover || (!covered(w.solids, threat, a.cover) && a.coverT > 5) || dist(a, threat) < 3;
+    if (lost) { const c = findCover(w, a, threat); if (!a.cover || !c || Math.hypot(c[0] - a.cover[0], c[1] - a.cover[1]) > 1.5) { a.cover = c; a.coverT = 0; } }
   }
   if (sees) {
     if (a.cover && dist(a, a.cover) > 0.5) {
       // move to cover; shoot on the move only when close
       setGoal(w, a, a.cover); it.move = nextStep(a); it.speed = AI.run;
-      it.fire = dist(a, threat) < 10 && w.rand() < 0.5; it.stance = 'stand';
+      it.fire = dist(a, threat) < 6 && w.rand() < 0.3; it.stance = 'stand';
     } else {
       // in cover (or none found): peek and fire in bursts, then duck
       a.peekT -= dt;
-      if (a.peekT <= 0) { a.peek = !a.peek; a.peekT = a.peek ? 1.4 + w.rand() * 1.4 : 0.8 + w.rand() * 1.2; }
+      if (a.peekT <= 0) { a.peek = !a.peek; a.peekT = a.peek ? 2.2 + w.rand() * 1.8 : 1.4 + w.rand() * 1.4; }
       if (!a.cover) a.peek = true;
       it.stance = a.peek ? (a.cover && covered(w.solids, threat, [a.x, a.y], 1.2) ? 'crouch' : 'stand') : 'crouch';
       if (a.cover && a.peek && !canSee(w.solids, [a.x, a.y], threat)) {

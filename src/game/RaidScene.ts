@@ -6,7 +6,7 @@ import { BloodVignette, Crosshair, Debug } from '../ui/overlays';
 import { EXPLORE_TRACKS, playMusic, sfxBoom, sfxClick, sfxClunk, sfxDoor, sfxFlash, sfxFlesh, sfxGlass, sfxGun, sfxHeartbeat, sfxHiss, sfxImpact, sfxMed, sfxPin,
   sfxReload, sfxStep, sfxToss, stopMusic, sfxRustle, sfxFlush, sfxBark, sfxHonk } from '../audio';
 import { MapScreen } from '../ui/map';
-import { Wildlife } from './wildlife';
+import { CARCASS, preloadAnimals, Wildlife } from './wildlife';
 import { bound, onSettings, settings } from '../settings';
 import { Post } from './post';
 import { openSettings } from '../ui/settingsScreen';
@@ -124,7 +124,7 @@ export class RaidScene extends Phaser.Scene {
     });
     this.load.json('world', B + 'willamette/world.json');
     const sheet = { frameWidth: 160, frameHeight: 160 };
-    preloadLayers(this, B); void sheet;
+    preloadLayers(this, B); preloadAnimals(this, B); void sheet;
   }
 
   create() {
@@ -322,6 +322,12 @@ export class RaidScene extends Phaser.Scene {
     const items: (Stack | null)[] = [...f.kit.items]; while (items.length < 8) items.push(null);
     this.loots.push({ name: f.role, kind: 'body', items, equip: { ...f.kit.equip } as Loot['equip'], x: f.a.x, y: f.a.y, lv: f.a.lv });
   }
+  /** A shot animal becomes a carcass you can search for meat and a hide. */
+  private addCarcass(sp: keyof typeof CARCASS, x: number, y: number) {
+    const c = CARCASS[sp], items: (Stack | null)[] = c.items.map(([id, n]) => mk(id, n, { found: true })); while (items.length < 4) items.push(null);
+    this.loots.push({ name: c.name, kind: 'container', items, x, y, lv: 0, opened: true });
+    this.decals.fillStyle(0x4a0f0c, 0.7).fillEllipse(x * PPM + 6, y * PPM + 4, sp === 'deer' ? 80 : 30, sp === 'deer' ? 50 : 20);
+  }
   private closeLoot() { this.looting = null; this.searchT = -1; }
   /** The pile at your feet (made on demand when you drop something). */
   private groundPile() {
@@ -516,13 +522,18 @@ export class RaidScene extends Phaser.Scene {
     this.cameras.main.shake(70, d.shake * settings.shake * (1 - 0.4 * this.ads));
     if (this.shots % 15 === 0) this.raiseHeat(1);
     const targets: Target[] = this.foes.filter((f) => f.a.alive && f.a.lv === this.lv).map((f) => ({ id: f.a.id, x: f.a.x, y: f.a.y, r: 0.28, lowCover: f.a.stance === 'crouch' }));
+    if (this.wild && this.lv === 0) targets.push(...this.wild.targets(mx, my));
     const solids = this.near(mx, my, 120);
     for (const off of offs) {
       const a = this.facing + off, tr = traceShot(solids, targets, mx, my, a, 120, d.pen);
       this.tracers.push({ x0: mx, y0: my, x1: mx + Math.cos(a) * tr.end, y1: my + Math.sin(a) * tr.end, t: 0.05, c: 0xffe6a0 });
       for (const ev of tr.events) this.impact(ev.x, ev.y, ev.m, ev.through, a, ev.id);
       for (const [lx, ly] of this.stream.plantsHit(mx, my, a, tr.end)) for (let i = 0; i < 5; i++) this.particles.push({ x: lx, y: ly, vx: Math.cos(a) * 1.5 + (this.rand() - 0.5) * 2, vy: Math.sin(a) * 1.5 + (this.rand() - 0.5) * 2, life: 0.9, max: 0.9, c: [0x4e6234, 0x8a6a2a, 0x6a7a3a][i % 3], size: 3 });
-      if (tr.hit) {
+      if (tr.hit && tr.hit.target.id.startsWith('an:')) {
+        const hx = mx + Math.cos(a) * tr.hit.t, hy = my + Math.sin(a) * tr.hit.t;
+        sfxFlesh(); this.bleedFx(hx, hy, a, 4);
+        const k = this.wild!.hurt(tr.hit.target.id, tr.hit.energy * d.damage * g.falloff(tr.hit.t), a); if (k) this.addCarcass(k.sp as keyof typeof CARCASS, k.x, k.y);
+      } else if (tr.hit) {
         const f = this.foes.find((q) => q.a.id === tr.hit!.target.id)!;
         this.hitsDone++; this.hurtFoe(f, tr.hit.energy * d.damage * g.falloff(tr.hit.t), mx + Math.cos(a) * tr.hit.t, my + Math.sin(a) * tr.hit.t, a, false, d.pen);
       } else if (!tr.events.length || tr.events[tr.events.length - 1].through) this.impact(mx + Math.cos(a) * tr.end, my + Math.sin(a) * tr.end, 'ground', false, a);
@@ -939,7 +950,7 @@ export class RaidScene extends Phaser.Scene {
       for (const f of this.foes) if (f.a.alive) threats.push([f.a.x, f.a.y, Math.hypot(f.vx, f.vy)]);
       if (this.elapsed - this.lastShot < 0.2) threats.push([this.x, this.y, Infinity]);
       for (const c of this.cuesL) if (c.kind === 'shots' && this.elapsed - c.t < 0.2) threats.push([c.x, c.y, Infinity]);
-      for (const e of this.wild.update(dt, threats, this.x, this.y)) {
+      for (const e of this.wild.update(dt, threats, this.x, this.y, this.stance !== 'stand' || Math.hypot(this.vx, this.vy) < 0.3)) {
         const d = Math.hypot(e.x - this.x, e.y - this.y), pan = Phaser.Math.Clamp((e.x - this.x) / 20, -1, 1);
         if (e.kind === 'flush') { if (e.sp === 'goose') sfxHonk(d, pan); else sfxFlush(d, pan); this.cue(e.x, e.y, 'birds'); this.enemiesHear(e.x, e.y, 60, 'animal'); }
         if (e.kind === 'bark') { sfxBark(d, pan); this.cue(e.x, e.y, 'dog'); this.enemiesHear(e.x, e.y, 35, 'animal'); }
@@ -1100,22 +1111,22 @@ export class RaidScene extends Phaser.Scene {
           && n.fuse < NADE.frag.fuse - 1.2 && ((n.id * 7 + a.id.charCodeAt(1)) % 10) < 6);
         if (frag && a.lv === 0) { const fa = Math.atan2(a.y - frag.y, a.x - frag.x); const g = this.nav.nearest(a.x + Math.cos(fa) * 7, a.y + Math.sin(fa) * 7, 4); if (g) { it.move = g; it.speed = 4; it.fire = false; } }
         // turn and move
-        if (it.face !== null) a.facing += Phaser.Math.Clamp(wrapAngle(it.face - a.facing), -dt * 4.2, dt * 4.2);
+        if (it.face !== null) { const df = wrapAngle(it.face - a.facing); if (Math.abs(df) > 0.03) a.facing += Phaser.Math.Clamp(df * 3.2 * dt, -dt * 2.8, dt * 2.8) + Math.sign(df) * Math.min(Math.abs(df), dt * 0.4); }   // eased, deliberate turns
         a.stance = it.stance;
         if (it.move) {
           const mdx = it.move[0] - a.x, mdy = it.move[1] - a.y, md = Math.hypot(mdx, mdy);
           if (md > 0.05) {
             const sp = it.speed * (a.stance === 'crouch' ? 0.6 : 1), step = Math.min(md, sp * dt);
-            if (it.face === null) a.facing += Phaser.Math.Clamp(wrapAngle(Math.atan2(mdy, mdx) - a.facing), -dt * 5, dt * 5);
+            if (it.face === null) a.facing += Phaser.Math.Clamp(wrapAngle(Math.atan2(mdy, mdx) - a.facing), -dt * 3.2, dt * 3.2);
             const px = a.x, py = a.y;
             [a.x, a.y] = this.collide(a.x + mdx / md * step, a.y + mdy / md * step, 0.24, a.x, a.y, a.lv);
             const mv = Math.hypot(a.x - px, a.y - py); f.stepAcc += mv;
-            // snagged on a corner: after a second of no progress, plan again from here (and nudge sideways)
+            // snagged on a corner: after a while with no progress, plan again from here (no more sideways twitch)
             f.stuckT = mv < step * 0.25 ? (f.stuckT ?? 0) + dt : 0;
-            if (f.stuckT > 0.8) {
+            if (f.stuckT > 1.4) {
               f.stuckT = 0; a.goal = null; a.path = [];
               if (f.spath && f.sgoal) { const c: Pt = [(f.sgoal.r[0] + f.sgoal.r[2]) / 2, (f.sgoal.r[1] + f.sgoal.r[3]) / 2]; f.spath = w.nav.path(a.x, a.y, c[0], c[1]) ?? [c]; }
-              const sa = Math.atan2(mdy, mdx) + (this.rand() < 0.5 ? 1.57 : -1.57); [a.x, a.y] = this.collide(a.x + Math.cos(sa) * 0.3, a.y + Math.sin(sa) * 0.3, 0.24, a.x, a.y, a.lv);
+              const g = w.nav.nearest(a.x, a.y, 1.5); if (g && Math.hypot(g[0] - a.x, g[1] - a.y) > 0.05) { a.goal = null; a.path = [g]; }   // step to the nearest open spot, once
             }
             if (f.stepAcc > (sp > 3 ? 1.35 : 0.8)) {
               f.stepAcc = 0; const dP = Math.hypot(a.x - this.x, a.y - this.y) * (same ? 1 : 1.6);

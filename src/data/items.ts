@@ -70,6 +70,13 @@ const I: ItemDef[] = [
   { id: 'l_light', name: 'Weapon light', cat: 'attachment', kg: 0.15, value: 300, attach: { slot: 'light', guns: ['hx4', 'sv47', 'mx9s', 'm12', 'warden', 'p19'], mods: {} }, sold: { by: 'ruiz', tier: 1 } },
   // ---- valuables and barter (sell them)
   { id: 'cash', name: 'Cash', cat: 'cash', kg: 0.001, value: 1, stack: 100000 },
+  // ---- game (0.6.5 hunting): carcasses give meat and hides; traders buy them
+  { id: 'g_venison', name: 'Venison', cat: 'valuable', kg: 2.0, value: 260, stack: 3, desc: 'Fresh deer meat. Any trader will buy it.' },
+  { id: 'g_deerhide', name: 'Deer hide', cat: 'valuable', kg: 3.5, value: 420, desc: 'A whole hide. Heavy, but worth the carry.' },
+  { id: 'g_rabbit', name: 'Rabbit meat', cat: 'valuable', kg: 0.8, value: 90, stack: 3, desc: 'A dressed rabbit.' },
+  { id: 'g_rabbitpelt', name: 'Rabbit pelt', cat: 'valuable', kg: 0.2, value: 70, stack: 5, desc: 'Soft fur. Light and easy to sell.' },
+  { id: 'g_goose', name: 'Goose', cat: 'valuable', kg: 2.5, value: 180, desc: 'A plucked goose.' },
+  { id: 'g_feathers', name: 'Feathers', cat: 'valuable', kg: 0.05, value: 35, stack: 10, desc: 'For fletching and pillows.' },
   { id: 'v_ring', name: 'Gold ring', cat: 'valuable', kg: 0.01, value: 650 },
   { id: 'v_watch', name: 'Wristwatch', cat: 'valuable', kg: 0.08, value: 480 },
   { id: 'v_phone', name: 'Dead phone', cat: 'valuable', kg: 0.2, value: 220 },
