@@ -41,7 +41,7 @@ export class Hud {
         <div class="name"><span class="gname">HX-4 CARBINE</span> <span class="mode"></span></div><div class="mags"></div>
         <div class="round"></div><div class="nades"></div></div>
       <div class="hit"></div>
-      <div class="help">WASD move · Shift run · C crouch · Z prone · Q/E lean · Right-click aim · Click fire · X fire mode · R reload · T check mag · F doors · L light · 1/2 weapons · 4 bandage · 7 painkillers · Tab health · G grenade (hold to aim) · B grenade type · H hide HUD · Esc pause</div>`;
+      <div class="help">WASD move · Shift run · C crouch · Z prone · Q/E lean · Right-click aim · Click fire · X fire mode · R reload · T check mag · F doors, stairs, loot · L light · 1/2 weapons · 4 bandage · 7 painkillers · Tab inventory · M map · G grenade (hold to aim) · B grenade type · H hide HUD · Esc pause</div>`;
     parent.append(this.root);
     setTimeout(() => { const h = this.q('.help'); if (h) h.style.opacity = '0'; }, 12000);
   }

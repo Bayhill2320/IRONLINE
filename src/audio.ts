@@ -96,7 +96,7 @@ export function sfxGun(o: { power: number; suppressed: boolean; distance?: numbe
 export function sfxStep(surface: string, run: boolean, distance = 0, pan = 0) {
   const c = ac(), t = c.currentTime, d = chain(pan, (run ? 0.5 : 0.28) / (1 + distance / 6));
   tone(d, t, run ? 85 : 70, 40, run ? 0.12 : 0.08, run ? 0.9 : 0.6);     // body weight
-  const tex = { tile: ['highpass', 2200, 0.05], concrete: ['bandpass', 1500, 0.06], asphalt: ['bandpass', 900, 0.07], grass: ['lowpass', 1200, 0.1], gravel: ['bandpass', 2600, 0.11], wood: ['lowpass', 700, 0.07] }[surface] ?? ['bandpass', 1200, 0.06];
+  const tex = { tile: ['highpass', 2200, 0.05], concrete: ['bandpass', 1500, 0.06], asphalt: ['bandpass', 900, 0.07], grass: ['lowpass', 1200, 0.1], gravel: ['bandpass', 2600, 0.11], wood: ['lowpass', 700, 0.07], mud: ['lowpass', 450, 0.12], carpet: ['lowpass', 380, 0.05], water: ['bandpass', 700, 0.22] }[surface] ?? ['bandpass', 1200, 0.06];
   burst(d, t + 0.005, tex[2] as number, tex[0] as BiquadFilterType, tex[1] as number, run ? 0.5 : 0.3, 0.004);
   if (run) burst(d, t + 0.02, 0.05, 'bandpass', 2600, 0.1, 0.003, 3);   // kit rattle
 }
@@ -156,4 +156,27 @@ export function sfxMed(kind: 'rip' | 'done') {
   const c = ac(), t = c.currentTime, d = chain(0, 0.4);
   if (kind === 'rip') { for (let i = 0; i < 3; i++) burst(d, t + i * 0.12, 0.08, 'bandpass', 2000 + i * 300, 0.35, 0.005, 2); }
   else burst(d, t, 0.06, 'lowpass', 900, 0.4);
+}
+
+/** Pushing through brush: a dry leafy rustle. */
+export function sfxRustle(run: boolean, distance = 0, pan = 0) {
+  const c = ac(), t = c.currentTime, d = chain(pan, (run ? 0.45 : 0.28) / (1 + distance / 6));
+  burst(d, t, run ? 0.22 : 0.16, 'bandpass', 3200, 0.5, 0.02, 3); burst(d, t + 0.05, 0.12, 'highpass', 5000, 0.25, 0.02);
+}
+/** Birds bursting out of cover: wing claps and a couple of calls. */
+export function sfxFlush(distance = 0, pan = 0) {
+  const c = ac(), t = c.currentTime, d = chain(pan, 0.45 / (1 + distance / 20));
+  for (let i = 0; i < 9; i++) burst(d, t + i * 0.045 + Math.random() * 0.02, 0.03, 'bandpass', 900 + Math.random() * 600, 0.6, 0.002);
+  tone(d, t + 0.1, 1400, 900, 0.18, 0.15, 'sawtooth'); tone(d, t + 0.35, 1300, 850, 0.16, 0.12, 'sawtooth');
+}
+
+/** A stray dog barking (two or three yaps). */
+export function sfxBark(distance = 0, pan = 0) {
+  const c = ac(), t = c.currentTime, d = chain(pan, 0.4 / (1 + distance / 15));
+  for (let i = 0; i < 2 + Math.floor(Math.random() * 2); i++) { tone(d, t + i * 0.22, 520, 300, 0.1, 0.5, 'sawtooth'); burst(d, t + i * 0.22, 0.06, 'bandpass', 900, 0.4, 0.004); }
+}
+/** Geese honking as they lift off. */
+export function sfxHonk(distance = 0, pan = 0) {
+  const c = ac(), t = c.currentTime, d = chain(pan, 0.35 / (1 + distance / 25));
+  for (let i = 0; i < 4; i++) tone(d, t + i * 0.18 + Math.random() * 0.05, 420, 380, 0.14, 0.3, 'square');
 }

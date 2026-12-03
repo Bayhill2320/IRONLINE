@@ -1,7 +1,7 @@
 // Bullets: trace a shot through the world, losing energy through soft materials and stopping on hard ones.
 import { Rect, rayCircle, rayRect } from './geom';
 
-export type Material = 'brick' | 'wood' | 'glass' | 'car' | 'low' | 'door';
+export type Material = 'brick' | 'wood' | 'glass' | 'car' | 'low' | 'door' | 'foliage';
 export interface Solid { r: Rect; m: Material; id?: string | number; }
 export interface Target { id: string; x: number; y: number; r: number; lowCover?: boolean; }
 
@@ -13,6 +13,7 @@ export const MATERIAL = {
   glass: { pass: 0.92, sight: false },
   car: { pass: 0.45, sight: true },
   low: { pass: 1, sight: false },
+  foliage: { pass: 0.95, sight: true },     // hedges and windbreaks: hide you, barely slow a bullet
 } as const;
 
 export interface TraceEvent { t: number; x: number; y: number; m: Material; id?: string | number; through: boolean; }

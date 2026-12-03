@@ -39,7 +39,8 @@ export function sell(p: Profile, idx: number, to: Trader): number {
 }
 
 // --------------------------------------------------------------------- loot tables
-export type LootKind = 'register' | 'drawer' | 'shelf_hw' | 'store_hw' | 'shelf_drug' | 'back_drug' | 'trunk' | 'dumpster' | 'body';
+export type LootKind = 'register' | 'drawer' | 'shelf_hw' | 'store_hw' | 'shelf_drug' | 'back_drug' | 'trunk' | 'dumpster' | 'body'
+  | 'safe' | 'shelf' | 'deposit' | 'wardrobe' | 'pantry' | 'military' | 'fuel';
 const T: Record<LootKind, { rolls: [number, number]; table: [string, number, [number, number]][] }> = {
   register: { rolls: [1, 2], table: [['cash', 5, [40, 260]], ['v_cigs', 2, [1, 3]], ['v_ring', 1, [1, 1]]] },
   drawer: { rolls: [1, 3], table: [['v_phone', 3, [1, 1]], ['v_watch', 2, [1, 1]], ['bandage', 3, [1, 2]], ['cash', 3, [20, 120]], ['a9', 2, [8, 24]], ['v_cigs', 2, [1, 2]], ['painkillers', 1, [4, 4]]] },
@@ -50,6 +51,14 @@ const T: Record<LootKind, { rolls: [number, number]; table: [string, number, [nu
   trunk: { rolls: [1, 2], table: [['t_fuel', 3, [1, 1]], ['t_plugs', 3, [1, 2]], ['v_tools', 1, [1, 1]], ['v_battery', 1, [1, 1]], ['v_whiskey', 1, [1, 1]], ['a12', 1, [6, 12]]] },
   dumpster: { rolls: [0, 2], table: [['v_cigs', 2, [1, 2]], ['v_phone', 1, [1, 1]], ['v_whiskey', 1, [1, 1]], ['bandage', 1, [1, 1]]] },
   body: { rolls: [0, 0], table: [] },
+  // 0.5: the rest of the valley
+  safe: { rolls: [1, 3], table: [['cash', 6, [200, 900]], ['v_ring', 2, [1, 2]], ['v_watch', 2, [1, 1]], ['v_intel', 1, [1, 1]], ['a9', 1, [12, 30]]] },
+  shelf: { rolls: [0, 2], table: [['v_tools', 2, [1, 1]], ['v_battery', 2, [1, 1]], ['bandage', 2, [1, 2]], ['v_cigs', 2, [1, 2]], ['t_nails', 1, [1, 1]], ['v_whiskey', 1, [1, 1]]] },
+  deposit: { rolls: [0, 2], table: [['cash', 5, [80, 600]], ['v_ring', 3, [1, 1]], ['v_watch', 3, [1, 1]], ['v_intel', 1, [1, 1]]] },
+  wardrobe: { rolls: [0, 2], table: [['pk_sack', 2, [1, 1]], ['h_beanie', 2, [1, 1]], ['v_watch', 1, [1, 1]], ['cash', 2, [20, 80]], ['bandage', 1, [1, 1]]] },
+  pantry: { rolls: [0, 2], table: [['v_whiskey', 2, [1, 1]], ['v_cigs', 2, [1, 2]], ['painkillers', 1, [4, 4]], ['bandage', 1, [1, 1]]] },
+  military: { rolls: [1, 3], table: [['a762', 5, [20, 60]], ['a556', 3, [20, 60]], ['frag', 2, [1, 1]], ['smoke', 1, [1, 1]], ['bandage', 2, [1, 2]], ['tourniquet', 1, [1, 1]], ['v_intel', 2, [1, 1]], ['v_radio', 1, [1, 1]], ['ar_carrier', 1, [1, 1]], ['h_steel', 1, [1, 1]]] },
+  fuel: { rolls: [1, 2], table: [['t_fuel', 5, [1, 1]], ['t_plugs', 2, [1, 2]], ['v_tools', 1, [1, 1]]] },
 };
 export function rollLoot(kind: LootKind, seed: number): Stack[] {
   const r = makeRng(seed), t = T[kind], n = t.rolls[0] + Math.floor(r() * (t.rolls[1] - t.rolls[0] + 1)), out: Stack[] = [];

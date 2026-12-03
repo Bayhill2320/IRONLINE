@@ -283,3 +283,11 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 .summary.sm .stats { flex-wrap: wrap; max-width: 900px; }
 .sm-cols { display: flex; gap: 60px; margin: 10px 0 20px; text-align: left; } .sm-cols h3 { font: 500 20px var(--head); letter-spacing: .08em; margin: 0 0 8px; }
 .sm-list { display: flex; flex-wrap: wrap; gap: 8px; max-width: 560px; } .sm-i { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut); padding: 4px 8px; border: 1px solid rgba(236,234,228,.09); }
+
+/* ---- 0.5: map screen (M) and off-screen sound cues ---- */
+.mapscr { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(8,9,10,.72); backdrop-filter: blur(4px); }
+.mapscr.on { display: flex; } .mapscr canvas { box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+.mapscr-top { display: flex; gap: 24px; align-items: baseline; color: var(--txt); } .mapscr-top b { font: 500 26px var(--head); letter-spacing: .12em; } .mapscr-top span { font: 400 12px var(--body); color: var(--mut); }
+.cues { position: absolute; inset: 0; } .cues i { position: absolute; transform: translate(-50%, -50%); font: 600 11px var(--head); letter-spacing: .16em; color: var(--txt); text-shadow: 0 1px 3px #000; font-style: normal; white-space: nowrap; }
+.cues i::before { content: ''; display: block; width: 7px; height: 7px; margin: 0 auto 3px; border-radius: 50%; background: currentColor; }
+.cues i.shots { color: #E8772E; }

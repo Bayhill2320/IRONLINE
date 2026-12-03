@@ -24,6 +24,8 @@ export class Nav {
       if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) this.blocked[rr * this.cols + cc] = v;
     }
   }
+  /** Block a cell by its index (used for deep water from the ground map). */
+  block(c: number, r: number) { if (c >= 0 && r >= 0 && c < this.cols && r < this.rows) this.blocked[r * this.cols + c] = 1; }
   walkable(x: number, y: number) {
     const c = Math.floor(x / this.cell), r = Math.floor(y / this.cell);
     return c >= 0 && r >= 0 && c < this.cols && r < this.rows && !this.blocked[r * this.cols + c];
@@ -52,28 +54,29 @@ export class Nav {
     const C = this.cols, cs = this.cell;
     const si = Math.floor(s[1] / cs) * C + Math.floor(s[0] / cs), gi = Math.floor(g[1] / cs) * C + Math.floor(g[0] / cs);
     if (si === gi) return [g];
-    const gs = new Float32Array(this.cols * this.rows).fill(Infinity), from = new Int32Array(this.cols * this.rows).fill(-1);
-    const closed = new Uint8Array(this.cols * this.rows);
-    const heap = new Heap(); gs[si] = 0; heap.push(si, 0);
+    // sparse bookkeeping: the map is 6.6 million cells, a search touches a few thousand
+    const G = new Map<number, number>(), F = new Map<number, number>(), closed = new Set<number>();
+    const gs = { get: (i: number) => G.get(i) ?? Infinity }, from = { get: (i: number) => F.get(i) ?? -1 };
+    const heap = new Heap(); G.set(si, 0); heap.push(si, 0);
     const gx = gi % C, gy = Math.floor(gi / C);
     const hfn = (i: number) => { const dx = Math.abs(i % C - gx), dy = Math.abs(Math.floor(i / C) - gy); return (dx + dy) + (Math.SQRT2 - 2) * Math.min(dx, dy); };
     let n = 0;
     while (heap.size && n++ < maxNodes) {
       const cur = heap.pop();
       if (cur === gi) break;
-      if (closed[cur]) continue; closed[cur] = 1;
+      if (closed.has(cur)) continue; closed.add(cur);
       const cx = cur % C, cy = Math.floor(cur / C);
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue;
         const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= C || ny >= this.rows) continue;
-        const ni = ny * C + nx; if (this.blocked[ni] || closed[ni]) continue;
+        const ni = ny * C + nx; if (this.blocked[ni] || closed.has(ni)) continue;
         if (dx && dy && (this.blocked[cy * C + nx] || this.blocked[ny * C + cx])) continue;   // no corner cutting
-        const ng = gs[cur] + (dx && dy ? Math.SQRT2 : 1);
-        if (ng < gs[ni]) { gs[ni] = ng; from[ni] = cur; heap.push(ni, ng + hfn(ni)); }
+        const ng = gs.get(cur) + (dx && dy ? Math.SQRT2 : 1);
+        if (ng < gs.get(ni)) { G.set(ni, ng); F.set(ni, cur); heap.push(ni, ng + hfn(ni)); }
       }
     }
-    if (from[gi] < 0) return null;
-    const raw: Pt[] = []; for (let i = gi; i !== si && i >= 0; i = from[i]) raw.push([(i % C + 0.5) * cs, (Math.floor(i / C) + 0.5) * cs]);
+    if (from.get(gi) < 0) return null;
+    const raw: Pt[] = []; for (let i = gi; i !== si && i >= 0; i = from.get(i)) raw.push([(i % C + 0.5) * cs, (Math.floor(i / C) + 0.5) * cs]);
     raw.reverse(); raw[raw.length - 1] = g;
     // string-pull: keep only the points we can't walk straight past
     const out: Pt[] = []; let ox = ax, oy = ay, k = 0;

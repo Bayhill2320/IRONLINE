@@ -233,8 +233,8 @@ export function raidSelect(root: HTMLElement, p: Profile): Promise<DeployChoice 
     const render = () => {
       const val = kitValue(p.kit), ins = [...Object.values(p.kit.equip), ...stacks(p.kit)].filter((x) => x?.ins).length;
       inner.innerHTML = `<div class="hub-top"><h2 class="rs-h">RAID SELECT</h2><div class="hub-bank"><small>BANK</small><b>${money(p.bank)}</b></div><button type="button" data-act="back" class="hub-btn dim">BACK</button></div>
-      <div class="hub-cols"><div class="hub-col" style="width:300px">${BIOMES.map((b, i) => `<div class="rs-b ${i ? 'off' : 'on'}"><b>${b.toUpperCase()}</b><small>${i ? 'Not yet surveyed' : 'Marlow · Main Street'}</small></div>`).join('')}</div>
-        <div class="hub-col" style="flex:1"><h3>CONDITIONS</h3><div class="rs-cond"><div><small>INSERT</small><b>${light.toUpperCase()}</b></div><div><small>WEATHER</small><b>${weather.toUpperCase()}</b></div><div><small>RAID LENGTH</small><b>25:00</b></div><div><small>TEMPERATURE</small><b>${light === 'night' ? 9 : light === 'dusk' ? 13 : 17}°C</b></div></div>
+      <div class="hub-cols"><div class="hub-col" style="width:300px">${BIOMES.map((b, i) => `<div class="rs-b ${i ? 'off' : 'on'}"><b>${b.toUpperCase()}</b><small>${i ? 'Not yet surveyed' : 'The full valley · 1.5 × 1.1 km'}</small></div>`).join('')}</div>
+        <div class="hub-col" style="flex:1"><h3>CONDITIONS</h3><div class="rs-cond"><div><small>INSERT</small><b>${light.toUpperCase()}</b></div><div><small>WEATHER</small><b>${weather.toUpperCase()}</b></div><div><small>RAID LENGTH</small><b>35:00</b></div><div><small>TEMPERATURE</small><b>${light === 'night' ? 9 : light === 'dusk' ? 13 : 17}°C</b></div></div>
           <h3 style="margin-top:20px">RISK</h3><div class="rs-risk">${(Object.keys(RISK) as Risk[]).map((k) => `<div class="rs-r ${k === risk ? 'on' : ''}" data-act="risk" data-k="${k}"><b>${RISK[k].name}</b><p>${RISK[k].line}</p>
             <small>${k === 'safe' ? `Entry ${money(RISK[k].fee)} · rewards ×0.5` : k === 'allin' ? `Rewards ×2 + ${money(RISK[k].bonus)}` : 'Rewards ×1'}</small></div>`).join('')}</div></div>
         <div class="hub-col" style="width:360px"><h3>YOUR KIT</h3>${EQ.map(([e, l]) => `<div class="rs-k"><span>${l}</span><b>${p.kit.equip[e] ? item(p.kit.equip[e]!.id).name : '—'}</b></div>`).join('')}
@@ -264,7 +264,7 @@ export function raidSummary(root: HTMLElement, r: RaidResult, st: Settlement, ri
     const tasks = TASKS.filter((t) => p.tasks[t.id]?.state === 'active' && (t.kind !== 'fetch')).map((t) => `<div class="rs-k"><span>${t.title.toUpperCase()}</span><b>${p.tasks[t.id].progress} / ${t.n}</b></div>`).join('');
     const s = el('div', 'screen summary sm fade-in', `
       <small style="color:${head[1]}">${head[0]} · ${RISK[risk].name}</small><h1>${r.outcome === 'extracted' ? (r.extract ?? '').replace('EXTRACT · ', '').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : r.place}</h1>
-      <p>Marlow · Main Street · Willamette Valley · ${m}:${sec} into the raid${r.killedBy ? ` · killed by ${r.killedBy}` : ''}${r.fatal ? ` · ${r.fatal}` : ''}</p>
+      <p>Willamette Valley · ${m}:${sec} into the raid${r.killedBy ? ` · killed by ${r.killedBy}` : ''}${r.fatal ? ` · ${r.fatal}` : ''}</p>
       <div class="stats"><div><b>${m}:${sec}</b><span>TIME IN RAID</span></div><div><b>${r.shots} / ${r.hits}</b><span>SHOTS / HITS</span></div><div><b>${r.kills}</b><span>KILLS</span></div>
         <div><b>${money(st.payout)}</b><span>EXTRACT REWARD</span></div><div><b>${money(st.cashIn)}</b><span>CASH BANKED</span></div><div><b>${money(st.foundValue)}</b><span>LOOT FOUND</span></div></div>
       <div class="sm-cols"><div><h3>${r.outcome === 'extracted' ? 'YOU KEPT EVERYTHING' : st.lost.length ? 'LOST' : 'NOTHING LOST'}</h3><div class="sm-list">${lostRows}${st.lost.length > 12 ? `<small>+ ${st.lost.length - 12} more</small>` : ''}</div>
