@@ -40,6 +40,8 @@ export function menu(root: HTMLElement, opts: { music: boolean }): Promise<MenuC
       panel = el('div', 'settings', `<h3>SETTINGS</h3>
         <div class="row"><span>Music volume</span><input type="range" min="0" max="1" step="0.05" value="${settings.music}" aria-label="Music volume" data-k="music"></div>
         <div class="row"><span>Effects volume</span><input type="range" min="0" max="1" step="0.05" value="${settings.sfx}" aria-label="Effects volume" data-k="sfx"></div>
+        <div class="row"><span>Aim down sights</span><button type="button" data-k="ads">${settings.adsToggle ? 'TOGGLE' : 'HOLD'}</button></div>
+        <div class="row"><span>Screen shake</span><input type="range" min="0" max="1" step="0.05" value="${settings.shake}" aria-label="Screen shake" data-k="shake"></div>
         <div class="row"><span>Exploration music in raids</span><button type="button" data-k="explore">${settings.exploreMusic ? 'ON' : 'OFF'}</button></div>
         <div class="row"><span>Opening crawl</span><button type="button" data-k="intro">WATCH AGAIN</button></div>`);
       s.append(panel);
@@ -48,6 +50,9 @@ export function menu(root: HTMLElement, opts: { music: boolean }): Promise<MenuC
       }));
       panel.querySelector('[data-k=explore]')!.addEventListener('click', (e) => {
         settings.exploreMusic = !settings.exploreMusic; saveSettings(); (e.target as HTMLElement).textContent = settings.exploreMusic ? 'ON' : 'OFF';
+      });
+      panel.querySelector('[data-k=ads]')!.addEventListener('click', (e) => {
+        settings.adsToggle = !settings.adsToggle; saveSettings(); (e.target as HTMLElement).textContent = settings.adsToggle ? 'TOGGLE' : 'HOLD';
       });
       panel.querySelector('[data-k=intro]')!.addEventListener('click', () => close('intro'));
     };

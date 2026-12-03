@@ -46,24 +46,90 @@ export function stopMusic(ms = 1200) {
 
 export function setMusicVolume() { if (current) current.volume = channelVol * settings.music; }
 
-// ---- tiny synthesized SFX
+// ---- synthesized sound effects (placeholders until recorded/designed sounds exist)
 let ctx: AudioContext | null = null;
-function ac() { return (ctx ??= new AudioContext()); }
+let master: GainNode | null = null;
+function ac() {
+  if (!ctx) { ctx = new AudioContext(); master = ctx.createGain(); master.connect(ctx.destination); }
+  master!.gain.value = settings.sfx;
+  return ctx;
+}
+const out = () => (ac(), master!);
+const noiseBuf: Record<number, AudioBuffer> = {};
 function noise(dur: number) {
-  const c = ac(), b = c.createBuffer(1, c.sampleRate * dur, c.sampleRate), d = b.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  const s = c.createBufferSource(); s.buffer = b; return s;
+  const c = ac(), key = Math.round(dur * 100);
+  if (!noiseBuf[key]) { const b = c.createBuffer(1, Math.ceil(c.sampleRate * dur), c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; noiseBuf[key] = b; }
+  const s = c.createBufferSource(); s.buffer = noiseBuf[key]; return s;
 }
-export function sfxShot(distance = 0, suppressed = true) {
-  const c = ac(), s = noise(0.35), f = c.createBiquadFilter(), g = c.createGain();
-  f.type = 'lowpass'; f.frequency.value = (suppressed ? 1800 : 5200) / (1 + distance / 30);
-  const v = (suppressed ? 0.35 : 0.9) * settings.sfx / (1 + distance / 15);
-  g.gain.setValueAtTime(v, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + (suppressed ? 0.18 : 0.33));
-  s.connect(f).connect(g).connect(c.destination); s.start();
+function env(g: GainNode, t0: number, peak: number, attack: number, decay: number) {
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + attack); g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
 }
-export function sfxClick() {
-  const c = ac(), o = c.createOscillator(), g = c.createGain();
-  o.frequency.value = 900; g.gain.setValueAtTime(0.08 * settings.sfx, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.05);
-  o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + 0.06);
+function chain(pan: number, vol: number) {
+  const c = ac(), p = c.createStereoPanner(), g = c.createGain(); p.pan.value = Math.max(-1, Math.min(1, pan)); g.gain.value = vol; g.connect(p).connect(out()); return g;
 }
-export function sfxReload() { sfxClick(); setTimeout(sfxClick, 420); setTimeout(sfxClick, 900); }
+function burst(dest: AudioNode, t0: number, dur: number, type: BiquadFilterType, freq: number, peak: number, attack = 0.002, q = 0.7) {
+  const c = ac(), n = noise(dur + attack + 0.05), f = c.createBiquadFilter(), g = c.createGain();
+  f.type = type; f.frequency.value = freq; f.Q.value = q; env(g, t0, peak, attack, dur); n.connect(f).connect(g).connect(dest); n.start(t0); n.stop(t0 + dur + attack + 0.05);
+}
+function tone(dest: AudioNode, t0: number, f0: number, f1: number, dur: number, peak: number, type: OscillatorType = 'sine') {
+  const c = ac(), o = c.createOscillator(), g = c.createGain(); o.type = type;
+  o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur); env(g, t0, peak, 0.003, dur);
+  o.connect(g).connect(dest); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+
+/** A gunshot. `power` ~ calibre (0.5 pistol … 1.4 rifle), distance in metres, pan -1..1. */
+export function sfxGun(o: { power: number; suppressed: boolean; distance?: number; pan?: number; shotgun?: boolean }) {
+  const c = ac(), t = c.currentTime, dist = o.distance ?? 0, near = 1 / (1 + dist / 18);
+  const d = chain(o.pan ?? 0, near);
+  const bright = Math.max(500, 9000 / (1 + dist / 25));
+  if (o.suppressed) {
+    burst(d, t, 0.09, 'lowpass', 1400 * o.power, 0.5);                       // "phut"
+    tone(d, t, 140, 50, 0.08, 0.5);
+    burst(d, t + 0.012, 0.03, 'bandpass', 3200, 0.18, 0.001, 4);              // action cycling
+  } else {
+    burst(d, t, 0.025, 'highpass', 2500, 0.9 * o.power, 0.001);               // supersonic crack
+    burst(d, t, 0.16 * o.power, 'lowpass', bright * 0.4, 1.0, 0.002);         // muzzle blast
+    tone(d, t, 110 * (o.shotgun ? 0.7 : 1), 38, 0.22 * o.power, 0.9);       // chest thump
+    burst(d, t + 0.07 + dist / 340, 0.7 + 0.3 * o.power, 'lowpass', 700, 0.22 * o.power, 0.03);   // echo off the town
+  }
+}
+export function sfxStep(surface: string, run: boolean, distance = 0, pan = 0) {
+  const c = ac(), t = c.currentTime, d = chain(pan, (run ? 0.5 : 0.28) / (1 + distance / 6));
+  tone(d, t, run ? 85 : 70, 40, run ? 0.12 : 0.08, run ? 0.9 : 0.6);     // body weight
+  const tex = { tile: ['highpass', 2200, 0.05], concrete: ['bandpass', 1500, 0.06], asphalt: ['bandpass', 900, 0.07], grass: ['lowpass', 1200, 0.1] }[surface] ?? ['bandpass', 1200, 0.06];
+  burst(d, t + 0.005, tex[2] as number, tex[0] as BiquadFilterType, tex[1] as number, run ? 0.5 : 0.3, 0.004);
+  if (run) burst(d, t + 0.02, 0.05, 'bandpass', 2600, 0.1, 0.003, 3);   // kit rattle
+}
+export function sfxImpact(m: string, distance = 0) {
+  const c = ac(), t = c.currentTime, d = chain(0, 0.5 / (1 + distance / 15));
+  if (m === 'brick') { burst(d, t, 0.06, 'bandpass', 2000, 0.5, 0.001, 2); }
+  else if (m === 'car') { tone(d, t, 900, 500, 0.12, 0.25, 'triangle'); burst(d, t, 0.05, 'highpass', 3000, 0.3); }
+  else if (m === 'wood' || m === 'door') { burst(d, t, 0.08, 'lowpass', 900, 0.6); }
+  else burst(d, t, 0.05, 'bandpass', 1200, 0.3);
+}
+export function sfxGlass(distance = 0) {
+  const c = ac(), t = c.currentTime, d = chain(0, 0.7 / (1 + distance / 15));
+  for (let i = 0; i < 9; i++) { const tt = t + Math.random() * 0.35; tone(d, tt, 2500 + Math.random() * 4000, 1800, 0.08 + Math.random() * 0.15, 0.15, 'triangle'); }
+  burst(d, t, 0.25, 'highpass', 3500, 0.5);
+}
+export function sfxPlate(distance = 0) {
+  const c = ac(), t = c.currentTime, d = chain(0, 0.8 / (1 + distance / 30));
+  tone(d, t, 1250, 1180, 0.9, 0.35, 'triangle'); tone(d, t, 2480, 2400, 0.5, 0.12, 'sine');
+}
+export function sfxFlesh() { const c = ac(), t = c.currentTime; burst(chain(0, 0.5), t, 0.08, 'lowpass', 600, 0.7); }
+export function sfxDoor(open: boolean) {
+  const c = ac(), t = c.currentTime, d = chain(0, 0.5);
+  tone(d, t, open ? 300 : 180, open ? 420 : 120, 0.25, 0.08, 'sawtooth'); if (!open) burst(d, t + 0.18, 0.08, 'lowpass', 400, 0.8);
+}
+export function sfxHeartbeat(k: number) {
+  const c = ac(), t = c.currentTime, d = chain(0, 0.45 * k);
+  tone(d, t, 60, 40, 0.12, 1); tone(d, t + 0.28, 55, 38, 0.14, 0.8);
+}
+export function sfxClick() { const c = ac(), t = c.currentTime; burst(chain(0, 0.4), t, 0.02, 'bandpass', 2600, 0.5, 0.001, 3); }
+export function sfxReload(kind: 'mag' | 'shell' | 'mode' = 'mag') {
+  const c = ac(), t = c.currentTime, d = chain(0, 0.4);
+  if (kind === 'shell') { burst(d, t, 0.04, 'bandpass', 1800, 0.5, 0.002, 2); burst(d, t + 0.12, 0.05, 'lowpass', 700, 0.5); return; }
+  if (kind === 'mode') { burst(d, t, 0.02, 'bandpass', 3000, 0.5, 0.001, 4); return; }
+  burst(d, t, 0.05, 'bandpass', 1500, 0.5); burst(d, t + 0.5, 0.06, 'lowpass', 800, 0.6); burst(d, t + 0.9, 0.03, 'bandpass', 2800, 0.6, 0.001, 3);
+}
+export function sfxShot(distance = 0, suppressed = true) { sfxGun({ power: 1, suppressed, distance }); }

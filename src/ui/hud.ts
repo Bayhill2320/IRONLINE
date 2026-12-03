@@ -38,10 +38,10 @@ export class Hud {
       <div class="body"><svg class="fig" width="70" height="111" viewBox="0 0 74 118" aria-label="Body status"></svg>
         <div class="info"><div class="status"></div><div class="stance"></div><div class="stam"><i style="width:100%"></i></div></div></div>
       <div class="wpn"><img class="sil" src="${import.meta.env.BASE_URL}assets/img/hud_hx4.png" alt="">
-        <div class="name">HX-4 CARBINE <span class="mode"></span></div><div class="mags"></div>
+        <div class="name"><span class="gname">HX-4 CARBINE</span> <span class="mode"></span></div><div class="mags"></div>
         <div class="round"></div></div>
       <div class="hit"></div>
-      <div class="help">WASD move · Shift run · C crouch · Mouse aim · Click fire · B fire mode · R reload · T check mag · H hide HUD · Esc pause</div>`;
+      <div class="help">WASD move · Shift run · C crouch · Z prone · Q/E lean · Right-click aim · Click fire · X fire mode · R reload · T check mag · F doors · L light · 1/2 weapons · H hide HUD · Esc pause</div>`;
     parent.append(this.root);
     setTimeout(() => { const h = this.q('.help'); if (h) h.style.opacity = '0'; }, 12000);
   }
@@ -57,16 +57,21 @@ export class Hud {
     const l = this.q('.loc'); l.querySelector('b')!.textContent = name || ''; l.querySelector('span')!.textContent = area;
     l.classList.add('on'); clearTimeout(this.locTimer); this.locTimer = window.setTimeout(() => l.classList.remove('on'), 4000);
   }
-  weapon(mode: 'SEMI' | 'AUTO', mags: { f: number; est: boolean }[], cur: number, note = '') {
-    this.q('.mode').innerHTML = ['SEMI', 'AUTO'].map((m) => (m === mode ? `<b>${m}</b>` : m)).join(' ');
-    this.q('.mags').innerHTML = magSvg(mags, cur) + `<span class="round">${mags.length}</span>`;
+  weapon(id: string, name: string, modes: string[], mode: string, mags: { f: number; est: boolean }[], cur: number, note = '', shells?: number) {
+    const sil = this.q('.sil') as HTMLImageElement, src = `${import.meta.env.BASE_URL}assets/img/hud_${id}.png`;
+    if (!sil.src.endsWith(`hud_${id}.png`)) sil.src = src;
+    this.q('.gname').textContent = name;
+    this.q('.mode').innerHTML = modes.map((m) => (m === mode ? `<b>${m}</b>` : m)).join(' ');
+    this.q('.mags').innerHTML = shells !== undefined
+      ? `<span class="round" style="color:var(--txt)">${'▮'.repeat(Math.max(0, Math.round(mags[0].f * 6)))}<span style="opacity:.3">${'▮'.repeat(6 - Math.max(0, Math.round(mags[0].f * 6)))}</span></span><span class="round">+${shells}</span>`
+      : magSvg(mags, cur) + `<span class="round">${mags.length}</span>`;
     this.q('.round').textContent = note;
   }
   body(z: Partial<Record<Zone, ZoneState>>, status: [string, string][]) {
     (this.q('.fig')).innerHTML = ZONES.map(([k, s]) => s.replace('/>', ` fill="${COL[z[k] || 'ok'][0]}" stroke="${COL[z[k] || 'ok'][1]}" stroke-width="1.2"/>`)).join('');
     this.q('.status').innerHTML = status.map(([t, c]) => `<div style="color:${c}">${t}</div>`).join('');
   }
-  stance(s: 'STAND' | 'CROUCH') { this.q('.stance').innerHTML = ['STAND', 'CROUCH', 'PRONE'].map((x) => (x === s ? `<b>${x}</b>` : x)).join(' '); }
+  stance(s: 'STAND' | 'CROUCH' | 'PRONE') { this.q('.stance').innerHTML = ['STAND', 'CROUCH', 'PRONE'].map((x) => (x === s ? `<b>${x}</b>` : x)).join(' '); }
   stamina(k: number) { (this.q('.stam i')).style.width = `${Math.round(k * 100)}%`; }
   objective(on: boolean, label = '', big = '', k = 0) {
     const o = this.q('.obj'); o.classList.toggle('on', on);

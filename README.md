@@ -10,8 +10,21 @@ npm install
 npm run dev        # then open the address it prints
 ```
 
-**Controls:** WASD move · Shift run · C crouch · Mouse aim · Click fire · B fire mode · R reload ·
-T check mag · H hide HUD · Esc pause (hold Esc to skip the opening crawl)
+**Controls:** WASD move · Shift run · C crouch · Z prone · Q/E lean · Mouse aim · Right-click aim down
+sights (hold, or toggle in Settings) · Click fire · X fire mode · R reload · T check mag · F doors / gun rack ·
+L flashlight · 1 primary / 2 pistol · H hide HUD · ~ debug overlay · Esc pause (hold Esc to skip the opening crawl)
+
+Add `#day`, `#dusk` or `#night` to the address to force the light level (otherwise it's random each raid).
+
+## What's in 0.2 ("it feels like a shooter")
+
+- Weighty movement: you speed up and slow down, turn at a limited rate (heavier guns turn slower), running thumps and shakes the camera.
+- Aim down sights: tighter spread, slower walk, the camera pushes out toward where you're aiming, narrower view.
+- Recoil: spread grows with each shot and recovers, gun kick and a small screen shake; the crosshair shows the real spread.
+- Six guns with different jobs (HX-4, SV-47, MX9-S, Model 12 pump, Warden DMR, P19 pistol); X switches semi/auto only where the gun has both. Swap rifles at the rack in the vacant lot.
+- Bullets go through wood, doors, glass and cars (less so for weak rounds), break windows and leave holes.
+- Door Kickers-style vision cone with fog of war; day, dusk or night, with a flashlight at night.
+- Injuries: blood creeps in at the screen edges, colour drains, heartbeat when badly hurt; the HUD stays clear.
 
 ## What's in 0.1 (first playable slice)
 
