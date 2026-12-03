@@ -8,7 +8,7 @@ import { TASKS, TRADERS } from '../data/tasks';
 import { WEAPONS, withMods } from '../data/weapons';
 import { burden, clone, EQUIP_CAT, Equip, Kit, kitValue, Stack, stacks, value, weight, CARRY } from '../sim/inventory';
 import { buy, sell, sellPrice, stock, trend } from '../sim/economy';
-import { collectInsurance, exportSave, importSave, insureCost, newProfile, Profile, Risk, RISK, save, Settlement, STASH_LEVELS, stashAdd, stashCount, stashTake, tierOf, turnIn, REP_TIERS } from '../sim/profile';
+import { collectInsurance, exportSave, importSave, insureCost, newProfile, Profile, Risk, RISK, save, Settlement, STASH_LEVELS, setTest, fillTest, stashAdd, stashCount, stashTake, tierOf, turnIn, REP_TIERS } from '../sim/profile';
 import { Loot, move as invMove, quickMove } from '../sim/transfer';
 import type { RaidResult } from '../game/RaidScene';
 import { NAMES } from '../sim/medical';
@@ -146,6 +146,8 @@ export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Pro
     // --------------------------------------------------------------- render + actions
     const render = () => {
       inner.innerHTML = `<div class="hub-top"><div class="hm-tabs">${TABS.map(([t, n]) => `<span class="${t === tab ? 'on' : ''}" data-tab="${t}">${n}</span>`).join('')}</div>
+        ${p.test ? '<span class="hub-tests"><button type="button" data-act="refill" class="hub-test on" title="Test mode is on. Put one of everything back in the stash.">TEST · REFILL</button><button type="button" data-act="test" class="hub-test on" title="Turn test mode off: your real profile comes back exactly as it was.">TEST · OFF</button></span>'
+          : '<span class="hub-tests"><button type="button" data-act="test" class="hub-test" title="Test mode: every gun, item and upgrade unlocked, nothing lost when you die. Your real profile is set aside and comes back when you turn it off.">TEST MODE</button></span>'}
         <div class="hub-bank"><small>BANK</small><b>${money(p.bank)}</b></div><button type="button" data-act="menu" class="hub-btn dim">MENU</button><button type="button" data-act="deploy" class="hub-btn">DEPLOY</button></div>
         <div class="hub-body">${views[tab]()}</div>`;
       const cv = inner.querySelector('.hub-prev canvas') as HTMLCanvasElement | null; if (cv) drawPreview(cv, p.kit);
@@ -203,6 +205,12 @@ export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Pro
         const g = p.kit.equip.primary!, sl = d.k as AttachSlot, m = g.mods?.[sl]; if (!m) return;
         if (stashAdd(p, { uid: Date.now(), id: m, n: 1 })) return say('Stash is full');
         delete g.mods![sl]; return changed();
+      }
+      if (k === 'refill') { fillTest(p); say('Stash refilled: everything in the game'); return changed(); }
+      if (k === 'test') {
+        if (!p.test && !window.confirm('Turn on TEST MODE? Every gun, item and upgrade is unlocked with $10M, and nothing is lost when you die. Your real profile is set aside and comes back exactly as it was when you turn test mode off.')) return;
+        const np = setTest(p, !p.test); delete p.test; Object.assign(p, np);
+        say(p.test ? 'Test mode on: everything is in your stash' : 'Test mode off: your real profile is back'); return changed();
       }
       if (k === 'export') {
         const blob = new Blob([exportSave(p)], { type: 'application/json' }), a = document.createElement('a');

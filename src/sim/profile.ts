@@ -22,6 +22,7 @@ export interface Profile {
   insured: { s: Stack; back: number; lossChance: number }[];
   raids: number; stats: { raids: number; extracts: number; deaths: number; kills: number };
   mail: string[];
+  test?: boolean;   // test mode: everything unlocked; your real profile waits in a backup
 }
 
 /** The free kit the quartermaster hands you when you've lost every gun you own. */
@@ -54,6 +55,30 @@ export function stashTake(p: Profile, id: string, n: number) {
   let got = 0;
   for (let i = 0; i < p.stash.length && got < n; i++) { const s = p.stash[i]; if (!s || s.id !== id) continue; const mv = Math.min(s.n, n - got); s.n -= mv; got += mv; if (!s.n) p.stash[i] = null; }
   return got;
+}
+
+// --------------------------------------------------------------------- test mode
+const BACKUP = 'ironline.profile.backup';
+/** Every item in the game, a full stack of each (two of every gun and piece of gear). */
+export function fillTest(p: Profile) {
+  p.bank = 10_000_000; for (const t of Object.keys(p.rep) as Trader[]) p.rep[t] = 999;
+  const ids = Object.keys(ITEMS).filter((id) => ITEMS[id].cat !== 'cash' && ITEMS[id].cat !== 'task');
+  p.stash = Array(ids.length * 2 + 60).fill(null);
+  for (const id of ids) { const it = ITEMS[id], many = it.stack ?? 1; stashAdd(p, mk(id, many)); if (!it.stack || it.cat === 'ammo') stashAdd(p, mk(id, many)); }
+  for (const id of Object.keys(ITEMS).filter((x) => ITEMS[x].cat === 'task')) stashAdd(p, mk(id, ITEMS[id].stack ?? 3));
+  p.stashLevel = STASH_LEVELS.length - 1;
+}
+/** Turn test mode on (your real profile is put aside untouched) or off (it comes back exactly as it was). */
+export function setTest(p: Profile, on: boolean): Profile {
+  if (on && !p.test) {
+    try { localStorage.setItem(BACKUP, JSON.stringify(p)); } catch { /* blocked storage */ }
+    const t = newProfile(); t.test = true; fillTest(t); return t;
+  }
+  if (!on && p.test) {
+    try { const s = localStorage.getItem(BACKUP); if (s) { localStorage.removeItem(BACKUP); return migrate(JSON.parse(s)); } } catch { /* fall through */ }
+    return newProfile();
+  }
+  return p;
 }
 
 // --------------------------------------------------------------------- saving
@@ -108,6 +133,7 @@ export function settle(p: Profile, start: Kit, end: Kit, r: RaidOutcome, risk: R
       }
     }
   }
+  if (p.test && !survived) { const k = clone(start); p.kit = k; st.notes.push('TEST MODE: your kit came back. Nothing is ever lost in test mode.'); }
   // cash you carried out goes into the bank
   for (const b of ['pockets', 'rig', 'pack', 'secure'] as const) p.kit[b] = p.kit[b].map((s) => { if (s?.id === 'cash') { st.cashIn += s.n; return null; } return s; });
   for (const s of [...p.kit.pockets, ...p.kit.rig, ...p.kit.pack, ...p.kit.secure, ...Object.values(p.kit.equip)]) if (s) delete s.found;
