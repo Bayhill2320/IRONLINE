@@ -14,7 +14,7 @@ import { clearSight, Material, Solid, Target, traceShot } from '../sim/ballistic
 import { conditions, Conditions, Light, Weather, visibility, circleVisibility } from '../sim/vision';
 import { inRect, pointInPoly, Pt, Rect, wrapAngle } from '../sim/geom';
 import { Nav } from '../sim/nav';
-import { Agent, AIWorld, hear, makeAgent, makeSquad, Role, Squad, think } from '../sim/ai';
+import { Agent, AIWorld, armAgent, hear, makeAgent, makeSquad, Role, Squad, think } from '../sim/ai';
 import { apply as applyMed, armsHurt, Body, cantUse, damage, felt, hitZone, legsHurt, MED, MedId, MEDS, NAMES, newBody, tick as tickBody, Zone, ZONE_HP, ZONES } from '../sim/medical';
 import { fragDamage, NADE, Nade, NadeKind, shielding, Smoke, smokeBlocks, smokeRadius, smokeRange, stepNade, throwNade } from '../sim/grenade';
 import { Lighting } from './lighting';
@@ -38,7 +38,7 @@ interface Level {
 }
 export interface RaidResult { outcome: 'extracted' | 'kia' | 'mia' | 'quit'; place: string; time: number; shots: number; hits: number; kills: number; killedBy?: string; }
 interface Door { id: string; hx: number; hy: number; len: number; closed: number; open: number; ang: number; target: number; }
-interface Foe { a: Agent; s: Phaser.GameObjects.Image; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number }
+interface Foe { a: Agent; s: Phaser.GameObjects.Image; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number; contact?: number }
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; c: number; size: number; }
 
 export class RaidScene extends Phaser.Scene {
@@ -76,7 +76,7 @@ export class RaidScene extends Phaser.Scene {
     this.hud = new Hud(data.hudParent);
     this.xh = new Crosshair(data.hudParent);
     this.dbg = new Debug(data.hudParent);
-    this.flashed = document.createElement('div'); this.flashed.className = 'flashed'; data.hudParent.prepend(this.flashed);
+    this.flashed = document.createElement('div'); this.flashed.className = 'flashed overlay'; data.hudParent.prepend(this.flashed);
     this.loading = document.createElement('div'); this.loading.className = 'screen'; this.loading.style.background = '#050607';
     this.loading.innerHTML = '<p style="font:500 15px var(--head);letter-spacing:.3em;color:var(--mut)">MARLOW · MAIN STREET <span class="pct"></span></p>';
     data.hudParent.append(this.loading);
@@ -126,7 +126,7 @@ export class RaidScene extends Phaser.Scene {
       const squad = makeSquad(sq.id, sq.patrol); squad.flankSide = sq.id === 'A' ? 1 : -1; this.squads.push(squad);
       sq.members.forEach(([x, y, f], i) => {
         const roles: Role[] = ['point', 'flank', 'cover'];
-        const a = makeAgent(`${sq.id}${i}`, sq.id, roles[i % 3], x, y, f);
+        const a = armAgent(makeAgent(`${sq.id}${i}`, sq.id, roles[i % 3], x, y, f), i);
         this.foes.push({ a, s: this.add.image(x * PPM, y * PPM, 'coalition').setDepth(10).setAlpha(0), vis: 0, stepAcc: 0, blind: 0, inside: -1, ox: x, oy: y });
       });
     }
@@ -638,12 +638,16 @@ export class RaidScene extends Phaser.Scene {
             const seesLight = lit && Math.abs(wrapAngle(ang - a.facing)) < 1.0;
             const spot = inBeam ? 1.6 : seesLight ? Math.max(this.cond.enemySpot, 0.9) : this.cond.enemySpot;
             const stanceK = this.stance === 'prone' ? 0.35 : this.stance === 'crouch' ? 0.65 : 1;
-            const distK = dist < 6 ? 2.6 : dist < 15 ? 1.5 : dist < 30 ? 0.8 : 0.35;
+            // Roughly what you could see on your own screen; past ~25 m they need a reason (you firing, sprinting or using a light)
+            const loud = this.elapsed - this.lastShot < 1.5 || this.elapsed - this.lastRun < 0.3 || inBeam || seesLight;
+            const distK = dist < 6 ? 2.6 : dist < 14 ? 1.5 : dist < 22 ? 0.75 : dist < 32 ? (loud ? 0.45 : 0.12) : loud ? 0.25 : 0;
             const range = Math.max(this.cond.range, inBeam || seesLight ? 40 : 0, this.light === 'night' ? 10 : 0);
-            if (dist < range * 1.1) { sees = true; gain = stanceK * (moving ? 1.3 : 0.75) * spot * distK * (this.shots && this.elapsed - this.lastShotT() < 0.5 ? 1.8 : 1); }
+            if (dist < range * 1.1 && distK > 0) { sees = true; gain = stanceK * (moving ? 1.3 : 0.75) * spot * distK * (this.elapsed - this.lastShot < 0.5 ? 1.8 : 1); }
           }
         }
+        const wasSeeing = a.aware >= 1 && this.elapsed - a.lastSeen < 2;
         const it = think(a, sq, mates, { sees, px: vx0, py: vy0, gain }, w, dt);
+        if (!wasSeeing && a.aware >= 1 && sees) f.contact = this.elapsed;
         if (f.blind > 0) { it.fire = false; it.move = null; }
         // flee a live frag nearby
         // they only react once it's landed nearby and they've noticed it (not everyone does in time)
@@ -682,7 +686,6 @@ export class RaidScene extends Phaser.Scene {
       }
     }
   }
-  private lastShotT() { return this.lastShot; }
   private lastShot = -9;
   private foeFire(f: Foe, vx0: number, vy0: number, dist: number) {
     const a = f.a, moving = Math.hypot(this.vx, this.vy) > 0.5;
@@ -690,12 +693,13 @@ export class RaidScene extends Phaser.Scene {
     sfxGun({ power: 1.15, suppressed: false, distance: dist, pan });
     // accuracy: worse at range, against a moving target, in the dark, and while they're moving
     const dark = this.light === 'night' ? 0.03 : this.light === 'dusk' ? 0.012 : 0;
-    const err = (this.rand() - 0.5) * 2 * (0.012 + dist * 0.0018 + (moving ? 0.035 : 0) + dark + (a.path.length ? 0.03 : 0));
+    const settling = this.elapsed - a.lastSeen < 0 ? 0 : Math.max(0, 1.2 - (this.elapsed - (f.contact ?? this.elapsed))) * 0.03;   // first shots after contact are wilder
+    const err = (this.rand() - 0.5) * 2 * (0.014 + dist * 0.002 + (moving ? 0.035 : 0) + dark + (a.path.length ? 0.03 : 0) + settling);
     const ang = a.facing + err, mx = a.x + Math.cos(ang) * 0.7, my = a.y + Math.sin(ang) * 0.7;
     const tr = traceShot(this.near((mx + vx0) / 2, (my + vy0) / 2, dist / 2 + 2), [{ id: 'player', x: vx0, y: vy0, r: this.stance === 'prone' ? 0.3 : 0.25, lowCover: this.stance !== 'stand' }], mx, my, ang, 80, 0.72);
     this.tracers.push({ x0: mx, y0: my, x1: mx + Math.cos(ang) * tr.end, y1: my + Math.sin(ang) * tr.end, t: 0.06, c: 0xffb070 });
     for (const ev of tr.events) this.impact(ev.x, ev.y, ev.m, ev.through, ang, ev.id);
-    if (tr.hit) this.takeHit(44 * tr.hit.energy, 'Coalition rifleman · SV-47');
+    if (tr.hit) this.takeHit(38 * tr.hit.energy, 'Coalition rifleman · SV-47');
     else if (Math.abs(-(vx0 - mx) * Math.sin(ang) + (vy0 - my) * Math.cos(ang)) < 1.2) { this.hitFlash = Math.min(0.5, this.hitFlash + 0.08); this.cameras.main.shake(60, 0.002 * settings.shake); }   // close miss: suppression
   }
 

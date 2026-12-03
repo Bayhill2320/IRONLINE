@@ -20,7 +20,7 @@ export interface Agent {
   cool: number; burst: number; mag: number; reloadT: number;
   searchUntil: number; grenades: number; lastSeen: number; thinkT: number; lookT: number; lookA: number;
 }
-export interface Squad { id: string; patrol: Pt[]; patrolIdx: number; alert: number; known: Known | null; radio: { k: Known; at: number } | null; flankSide: number }
+export interface Squad { id: string; patrol: Pt[]; patrolIdx: number; alert: number; known: Known | null; radio: { k: Known; at: number } | null; flankSide: number; nadeT: number }
 
 /** What one soldier perceives this frame (worked out by the scene: line of sight, light, your stance and movement). */
 export interface Sense { sees: boolean; px: number; py: number; gain: number }
@@ -36,7 +36,10 @@ export function makeAgent(id: string, squad: string, role: Role, x: number, y: n
     path: [], goal: null, repathT: 0, lastKnown: null, investigate: null, investigateT: 0, cover: null, coverT: 0, peek: true, peekT: 0,
     cool: 0, burst: 0, mag: AI.mag, reloadT: 0, searchUntil: 0, grenades: 1, lastSeen: -99, thinkT: 0, lookT: 0, lookA: 0 };
 }
-export function makeSquad(id: string, patrol: Pt[]): Squad { return { id, patrol, patrolIdx: 0, alert: 0, known: null, radio: null, flankSide: 1 }; }
+/** Only some soldiers carry a frag. */
+export function armAgent(a: Agent, i: number) { a.grenades = i % 2 === 0 ? 1 : 0; return a;
+}
+export function makeSquad(id: string, patrol: Pt[]): Squad { return { id, patrol, patrolIdx: 0, alert: 0, known: null, radio: null, flankSide: 1, nadeT: -99 }; }
 
 /** Is a soldier at p protected from a shot coming from `from` (crouched)? Brick, cars and low furniture count. */
 export function covered(solids: Solid[], from: Pt, p: Pt, near = 1.8): boolean {
@@ -216,7 +219,8 @@ function combat(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld, dt: n
         if (dist(a, threat) < 2 || (!it.move && since > 6)) toSearch(a, w);
       }
       // a frag at where they last saw you, once, if you've gone to ground nearby
-      if (a.grenades > 0 && since > 3 && since < 15 && dist(a, threat) > 7 && dist(a, threat) < 24 && w.rand() < dt * 0.25) { a.grenades--; it.throwAt = threat; }
+      // (rarely: one throw per squad every 40 s, only once you've stayed hidden a while)
+      if (a.grenades > 0 && since > 6 && since < 18 && w.time - sq.nadeT > 40 && dist(a, threat) > 8 && dist(a, threat) < 22 && w.rand() < dt * 0.06) { a.grenades--; sq.nadeT = w.time; it.throwAt = threat; }
     }
   }
   // firing: short bursts, reload when empty

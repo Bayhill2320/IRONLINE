@@ -11,7 +11,8 @@ html, body { margin: 0; height: 100%; background: #000; color: var(--txt); font-
 #game canvas { display: block; image-rendering: pixelated; }
 #ui { pointer-events: none; }
 #ui > * { pointer-events: auto; }
-#ui > .hud, #ui > .blood, #ui > .xh, #ui > .dbg { pointer-events: none; }
+/* In-raid layers never catch the mouse; anything new drawn over the game must be listed here or use .overlay */
+#ui > .hud, #ui > .blood, #ui > .xh, #ui > .dbg, #ui > .flashed, #ui > .overlay { pointer-events: none; }
 .screen { position: absolute; inset: 0; overflow: hidden; background: #000; }
 .fade-in { animation: fadein 1.2s ease-out both; }
 @keyframes fadein { from { opacity: 0; } }
