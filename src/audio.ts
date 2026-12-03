@@ -96,7 +96,7 @@ export function sfxGun(o: { power: number; suppressed: boolean; distance?: numbe
 export function sfxStep(surface: string, run: boolean, distance = 0, pan = 0) {
   const c = ac(), t = c.currentTime, d = chain(pan, (run ? 0.5 : 0.28) / (1 + distance / 6));
   tone(d, t, run ? 85 : 70, 40, run ? 0.12 : 0.08, run ? 0.9 : 0.6);     // body weight
-  const tex = { tile: ['highpass', 2200, 0.05], concrete: ['bandpass', 1500, 0.06], asphalt: ['bandpass', 900, 0.07], grass: ['lowpass', 1200, 0.1] }[surface] ?? ['bandpass', 1200, 0.06];
+  const tex = { tile: ['highpass', 2200, 0.05], concrete: ['bandpass', 1500, 0.06], asphalt: ['bandpass', 900, 0.07], grass: ['lowpass', 1200, 0.1], gravel: ['bandpass', 2600, 0.11], wood: ['lowpass', 700, 0.07] }[surface] ?? ['bandpass', 1200, 0.06];
   burst(d, t + 0.005, tex[2] as number, tex[0] as BiquadFilterType, tex[1] as number, run ? 0.5 : 0.3, 0.004);
   if (run) burst(d, t + 0.02, 0.05, 'bandpass', 2600, 0.1, 0.003, 3);   // kit rattle
 }
@@ -133,3 +133,27 @@ export function sfxReload(kind: 'mag' | 'shell' | 'mode' = 'mag') {
   burst(d, t, 0.05, 'bandpass', 1500, 0.5); burst(d, t + 0.5, 0.06, 'lowpass', 800, 0.6); burst(d, t + 0.9, 0.03, 'bandpass', 2800, 0.6, 0.001, 3);
 }
 export function sfxShot(distance = 0, suppressed = true) { sfxGun({ power: 1, suppressed, distance }); }
+
+/** Frag going off: crack, deep boom, debris patter; muffled and later with distance. */
+export function sfxBoom(distance = 0, pan = 0) {
+  const c = ac(), t = c.currentTime + distance / 340, d = chain(pan, 1.2 / (1 + distance / 22));
+  burst(d, t, 0.05, 'highpass', 1800, 0.9 / (1 + distance / 30), 0.001);
+  burst(d, t, 0.9, 'lowpass', 500, 1.0, 0.004); tone(d, t, 70, 28, 0.9, 1.0);
+  burst(d, t + 0.25, 1.6, 'lowpass', 380, 0.25, 0.08);                          // rolling echo
+  for (let i = 0; i < 14; i++) burst(d, t + 0.3 + Math.random() * 0.9, 0.02, 'bandpass', 2400 + Math.random() * 2000, 0.06, 0.001, 3);
+}
+/** Flashbang: a sharp bang; if it got you, a long ringing tone. */
+export function sfxFlash(distance = 0, ring = 0) {
+  const c = ac(), t = c.currentTime, d = chain(0, 1.0 / (1 + distance / 18));
+  burst(d, t, 0.12, 'highpass', 1200, 1.0, 0.001); tone(d, t, 120, 40, 0.3, 0.8);
+  if (ring > 0) tone(chain(0, 0.12 * ring), t + 0.05, 3400, 3300, 3.5 * ring + 0.5, 1);
+}
+export function sfxPin() { const c = ac(), t = c.currentTime, d = chain(0, 0.4); tone(d, t, 2600, 2400, 0.05, 0.3, 'triangle'); burst(d, t + 0.06, 0.03, 'bandpass', 3200, 0.3, 0.001, 5); }
+export function sfxToss(distance = 0, pan = 0) { const c = ac(), t = c.currentTime, d = chain(pan, 0.4 / (1 + distance / 10)); burst(d, t, 0.15, 'bandpass', 900, 0.4, 0.02); }
+export function sfxClunk(distance = 0, pan = 0) { const c = ac(), t = c.currentTime, d = chain(pan, 0.5 / (1 + distance / 10)); tone(d, t, 900, 700, 0.06, 0.25, 'triangle'); burst(d, t, 0.03, 'bandpass', 1600, 0.3); }
+export function sfxHiss(distance = 0) { const c = ac(), t = c.currentTime, d = chain(0, 0.4 / (1 + distance / 15)); burst(d, t, 2.5, 'highpass', 3000, 0.25, 0.3); }
+export function sfxMed(kind: 'rip' | 'done') {
+  const c = ac(), t = c.currentTime, d = chain(0, 0.4);
+  if (kind === 'rip') { for (let i = 0; i < 3; i++) burst(d, t + i * 0.12, 0.08, 'bandpass', 2000 + i * 300, 0.35, 0.005, 2); }
+  else burst(d, t, 0.06, 'lowpass', 900, 0.4);
+}

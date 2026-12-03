@@ -12,9 +12,17 @@ npm run dev        # then open the address it prints
 
 **Controls:** WASD move · Shift run · C crouch · Z prone · Q/E lean · Mouse aim · Right-click aim down
 sights (hold, or toggle in Settings) · Click fire · X fire mode · R reload · T check mag · F doors / gun rack ·
-L flashlight · 1 primary / 2 pistol · H hide HUD · ~ debug overlay · Esc pause (hold Esc to skip the opening crawl)
+L flashlight · 1 primary / 2 pistol · 4–8 meds (bandage, tourniquet, splint, painkillers, surgical kit) ·
+G grenade (tap = short toss, hold = aim, release = throw) · B grenade type · H hide HUD · ~ debug overlay · Esc pause (hold Esc to skip the opening crawl)
 
 Add `#day`, `#dusk` or `#night`, and/or `#clear`, `#overcast`, `#rain` or `#fog`, to the address to force the conditions (e.g. `#night-rain`); otherwise they're random each raid.
+
+## What's in 0.3 ("Something to fight")
+
+- Marlow, Main Street grown to 120 × 80 m: Ray's Diner, Marlow Hardware and Marlow Drug (all enterable), the back alley, fenced yards, Oak Street and Marlow Park; post office, Feed & Seed, bank, laundromat and Grange Hall (closed for now). Two exits: east end of Main Street and the south end of Oak Street.
+- Two Coalition squads of three: they patrol, hear gunfire, sprints, glass and doors, radio each other, take cover, peek and fire in bursts, push, flank, search and throw grenades. Punishing but fair: spotting takes time, darkness/rain slow them, and they lose you behind cover or in smoke.
+- Full medical: 7 zones with real HP, light and heavy bleeds, fractures and pain; meds on 4–8, timed and interrupted by sprinting, firing or getting hit.
+- Grenades: frag (cover stops the blast), smoke (blocks sight for everyone), flashbang (blinds whoever's looking).
 
 ## What's in 0.2 ("it feels like a shooter")
 

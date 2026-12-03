@@ -94,7 +94,8 @@ export class Lighting {
   }
 
   /** Rain streaks over the visible area (world space, so they move with the camera properly). */
-  rain(fx: Phaser.GameObjects.Graphics, dt: number, indoor?: [number, number, number, number]) {
+  rain(fx: Phaser.GameObjects.Graphics, dt: number, indoor: [number, number, number, number][] = []) {
+    const under = (x: number, y: number) => indoor.some((r) => x > r[0] * PPM && x < r[2] * PPM && y > r[1] * PPM && y < r[3] * PPM);
     if (!this.c.rain) return;
     const v = this.scene.cameras.main.worldView;
     while (this.drops.length < 260) this.drops.push({ x: v.x + Math.random() * v.width, y: v.y + Math.random() * v.height, l: Math.random() });
@@ -102,10 +103,10 @@ export class Lighting {
     for (const d of this.drops) {
       d.x += 160 * dt; d.y += 1500 * dt; d.l -= dt * 1.4;
       if (d.l <= 0 || d.y > v.bottom + 40 || d.x > v.right + 40) {
-        if (d.l <= 0 && !(indoor && d.x > indoor[0] * PPM && d.x < indoor[2] * PPM && d.y > indoor[1] * PPM && d.y < indoor[3] * PPM)) fx.strokeCircle(d.x, d.y, 4);   // splash where it lands
+        if (d.l <= 0 && !under(d.x, d.y)) fx.strokeCircle(d.x, d.y, 4);   // splash where it lands
         d.x = v.x - 40 + Math.random() * (v.width + 40); d.y = v.y - 40 + Math.random() * v.height; d.l = 0.2 + Math.random() * 0.6;
       }
-      if (indoor && d.x > indoor[0] * PPM && d.x < indoor[2] * PPM && d.y > indoor[1] * PPM && d.y < indoor[3] * PPM) continue;   // under a roof
+      if (under(d.x, d.y)) continue;   // under a roof
       fx.lineBetween(d.x, d.y, d.x - 4, d.y - 34);
     }
   }

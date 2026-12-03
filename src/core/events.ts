@@ -7,6 +7,7 @@ export interface GameEvents {
   step: { x: number; y: number; surface: string; run: boolean };
   glass: { id: number; x: number; y: number };
   door: { id: string; open: boolean };
+  boom: { x: number; y: number; kind: string };
 }
 type Handler<T> = (e: T) => void;
 

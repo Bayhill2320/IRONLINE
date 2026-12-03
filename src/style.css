@@ -155,3 +155,13 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 .blood svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .blood::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 calc(80px + var(--k) * 220px) rgba(70, 0, 0, calc(0.5 + var(--k) * 0.4)); }
 .dbg { position: absolute; left: 12px; top: 80px; margin: 0; font: 12px/1.4 ui-monospace, monospace; color: #9cf08a; text-shadow: 0 1px 2px #000; pointer-events: none; }
+
+.hud .meds { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; max-width: 300px; font: 400 12px var(--body); color: var(--dim); }
+.hud .meds span { position: relative; white-space: nowrap; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
+.hud .meds b { font: 500 12px var(--head); color: var(--txt); margin-right: 2px; }
+.hud .meds .out { opacity: 0.35; }
+.hud .meds .use { color: var(--acc); }
+.hud .meds i { position: absolute; left: 0; bottom: -3px; height: 2px; background: var(--acc); }
+.hud .nades { display: flex; gap: 12px; justify-content: flex-end; margin-top: 6px; font: 500 13px var(--head); letter-spacing: 0.06em; color: var(--dim); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
+.hud .nades .sel { color: var(--txt); } .hud .nades .sel.out { color: var(--dim); } .hud .nades .out { opacity: 0.4; }
+.flashed { position: fixed; inset: 0; background: #fff; pointer-events: none; opacity: 0; z-index: 2; }

@@ -1,9 +1,10 @@
-// 0.2 raid: Marlow, Main Street around Ray's Diner, true scale (96 px = 1 m).
+// 0.3 raid: Marlow, Main Street (about 120 x 80 m), true scale (96 px = 1 m), with Coalition squads.
 // Game rules live in src/sim (pure, tested); this scene handles input, drawing, sound and feel.
 import Phaser from 'phaser';
-import { Hud, Zone, ZoneState } from '../ui/hud';
+import { Hud, ZoneState } from '../ui/hud';
 import { BloodVignette, Crosshair, Debug } from '../ui/overlays';
-import { EXPLORE_TRACKS, playMusic, sfxClick, sfxDoor, sfxFlesh, sfxGlass, sfxGun, sfxHeartbeat, sfxImpact, sfxPlate, sfxReload, sfxStep, stopMusic } from '../audio';
+import { EXPLORE_TRACKS, playMusic, sfxBoom, sfxClick, sfxClunk, sfxDoor, sfxFlash, sfxFlesh, sfxGlass, sfxGun, sfxHeartbeat, sfxHiss, sfxImpact, sfxMed, sfxPin,
+  sfxReload, sfxStep, sfxToss, stopMusic } from '../audio';
 import { settings } from '../settings';
 import { EventBus } from '../core/events';
 import { makeRng } from '../core/rng';
@@ -11,40 +12,46 @@ import { PRIMARIES, WEAPONS } from '../data/weapons';
 import { Gun, SpreadCtx, Stance } from '../sim/weapon';
 import { clearSight, Material, Solid, Target, traceShot } from '../sim/ballistics';
 import { conditions, Conditions, Light, Weather, visibility, circleVisibility } from '../sim/vision';
-import { Lighting } from './lighting';
 import { inRect, pointInPoly, Pt, Rect, wrapAngle } from '../sim/geom';
+import { Nav } from '../sim/nav';
+import { Agent, AIWorld, hear, makeAgent, makeSquad, Role, Squad, think } from '../sim/ai';
+import { apply as applyMed, armsHurt, Body, cantUse, damage, felt, hitZone, legsHurt, MED, MedId, MEDS, NAMES, newBody, tick as tickBody, Zone, ZONE_HP, ZONES } from '../sim/medical';
+import { fragDamage, NADE, Nade, NadeKind, shielding, Smoke, smokeBlocks, smokeRadius, smokeRange, stepNade, throwNade } from '../sim/grenade';
+import { Lighting } from './lighting';
 
 const PPM = 96, D2R = Math.PI / 180;
 const FWD = { stand: 40 * D2R, prone: 0 };          // the art faces 40° (standing) / 0° (prone)
 const RAID_SECONDS = 25 * 60;
-const EXTRACT: Rect = [30.6, 8.9, 32, 16];
-const RACK = { x: 16, y: 19.4 };
-const ZONE_HP: Record<Zone, number> = { head: 35, thorax: 85, stomach: 70, larm: 60, rarm: 60, lleg: 65, rleg: 65 };
 
 interface Level {
-  w: number; h: number; colliders: { r: Rect; m: Material; win?: number }[];
+  w: number; h: number; colliders: { r: Rect; m: Material; win?: number; tree?: number }[];
+  ground: { tile: number; cols: number; rows: number; path: string };
   windows: { id: number; r: Rect; broken: boolean }[];
   doors: { id: string; hinge: [number, number]; len: number; closed: number; open: number; start: string }[];
   surfaces: { r: Rect; s: string }[]; zones: { name: string | null; area: string; rect: Rect }[];
-  targets: { x: number; y: number; kind: 'plate' | 'paper' }[];
-  roof: { x: number; y: number; inside: Rect }; awning: { x: number; y: number; under: Rect };
-  player: [number, number]; enemies: { x: number; y: number; facing: number }[];
+  roofs: { id: string; img: string; x: number; y: number; inside: Rect }[];
+  awnings: { img: string; x: number; y: number; under: Rect }[];
+  trees: { x: number; y: number; r: number; img: number }[];
+  extracts: { name: string; r: Rect }[];
+  squads: { id: string; members: [number, number, number][]; patrol: Pt[] }[];
+  player: [number, number]; rack: [number, number];
 }
 export interface RaidResult { outcome: 'extracted' | 'kia' | 'mia' | 'quit'; place: string; time: number; shots: number; hits: number; kills: number; killedBy?: string; }
 interface Door { id: string; hx: number; hy: number; len: number; closed: number; open: number; ang: number; target: number; }
-interface Enemy { id: string; x: number; y: number; facing: number; alive: boolean; hp: number; seen: number; cool: number; s: Phaser.GameObjects.Image; vis: number; heard: number; }
+interface Foe { a: Agent; s: Phaser.GameObjects.Image; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number }
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; c: number; size: number; }
 
 export class RaidScene extends Phaser.Scene {
-  private L!: Level; private hud!: Hud; private xh!: Crosshair; private blood!: BloodVignette; private dbg!: Debug;
+  private L!: Level; private hud!: Hud; private xh!: Crosshair; private blood!: BloodVignette; private dbg!: Debug; private loading!: HTMLDivElement; private flashed!: HTMLDivElement;
   private onEnd!: (r: RaidResult) => void; private bus = new EventBus(); private rand = makeRng(Date.now() & 0xffff);
   private light: Light = 'day'; private weather: Weather = 'overcast'; private cond!: Conditions; private lit!: Lighting;
   // world
-  private moveSolids: Rect[] = []; private solids: Solid[] = []; private doors: Door[] = [];
-  private windows: Level['windows'] = []; private plates: { x: number; y: number; hit: number }[] = []; private paper = { x: 0, y: 0 };
+  private moveSolids: Rect[] = []; private solids: Solid[] = []; private doors: Door[] = []; private nav!: Nav;
+  private windows: Level['windows'] = [];
   // drawing
-  private player!: Phaser.GameObjects.Image; private roof!: Phaser.GameObjects.Image; private awning!: Phaser.GameObjects.Image;
-  private decals!: Phaser.GameObjects.Graphics; private doorG!: Phaser.GameObjects.Graphics; private fxg!: Phaser.GameObjects.Graphics; private dbgG!: Phaser.GameObjects.Graphics;
+  private player!: Phaser.GameObjects.Image; private roofs: { img: Phaser.GameObjects.Image; inside: Rect }[] = []; private awnings: { img: Phaser.GameObjects.Image; under: Rect }[] = [];
+  private canopies: { img: Phaser.GameObjects.Image; x: number; y: number; r: number }[] = [];
+  private decals!: Phaser.GameObjects.Graphics; private doorG!: Phaser.GameObjects.Graphics; private fxg!: Phaser.GameObjects.Graphics; private smokeG!: Phaser.GameObjects.Graphics; private dbgG!: Phaser.GameObjects.Graphics;
   private particles: Particle[] = []; private tracers: { x0: number; y0: number; x1: number; y1: number; t: number; c: number }[] = [];
   private flash = 0;
   // player state (metres, radians)
@@ -52,10 +59,13 @@ export class RaidScene extends Phaser.Scene {
   private stance: Stance = 'stand'; private stanceT = 0; private lean = 0; private leanDir = 0; private ads = 0; private adsToggled = false;
   private stam = 1; private stepAcc = 0; private lastRun = -9; private torch = false; private kick = 0;
   private guns: Gun[] = []; private gi = 0; private swapT = 0; private trigger = false; private triggerWas = false;
-  private hp: Record<Zone, number> = { ...ZONE_HP }; private bleeds: { zone: Zone; rate: number }[] = []; private hitFlash = 0; private beatT = 0;
-  private enemies: Enemy[] = []; private elapsed = 0; private left = RAID_SECONDS; private heat = 1;
+  private body: Body = newBody(); private hitFlash = 0; private beatT = 0; private blind = 0;
+  private meds: Record<MedId, number> = { bandage: 0, tourniquet: 0, splint: 0, painkillers: 0, surgical: 0 }; private using: { id: MedId; t: number } | null = null;
+  private nadeInv: Record<NadeKind, number> = { frag: 2, smoke: 1, flash: 1 }; private nadeSel: NadeKind = 'frag'; private gHeld = -1; private throwT = 0;
+  private nades: Nade[] = []; private smokes: Smoke[] = [];
+  private foes: Foe[] = []; private squads: Squad[] = []; private elapsed = 0; private left = RAID_SECONDS; private heat = 1;
   private shots = 0; private hitsDone = 0; private kills = 0; private extractT = 0; private over = false; private combat = false; private paused = false;
-  private poly: Pt[] = []; private circ: Pt[] = []; private hudDirty = true; private note = ''; private noteT = 0;
+  private poly: Pt[] = []; private circ: Pt[] = []; private hudDirty = true; private note = ''; private noteT = 0; private killedBy = 'Coalition rifleman · SV-47';
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
 
   constructor() { super('raid'); }
@@ -66,60 +76,90 @@ export class RaidScene extends Phaser.Scene {
     this.hud = new Hud(data.hudParent);
     this.xh = new Crosshair(data.hudParent);
     this.dbg = new Debug(data.hudParent);
+    this.flashed = document.createElement('div'); this.flashed.className = 'flashed'; data.hudParent.prepend(this.flashed);
+    this.loading = document.createElement('div'); this.loading.className = 'screen'; this.loading.style.background = '#050607';
+    this.loading.innerHTML = '<p style="font:500 15px var(--head);letter-spacing:.3em;color:var(--mut)">MARLOW · MAIN STREET <span class="pct"></span></p>';
+    data.hudParent.append(this.loading);
     const h = location.hash, r = Math.random();
     this.light = h.includes('night') ? 'night' : h.includes('dusk') ? 'dusk' : h.includes('day') ? 'day' : r < 0.5 ? 'day' : r < 0.85 ? 'dusk' : 'night';
     const w = Math.random();
     this.weather = h.includes('rain') ? 'rain' : h.includes('fog') ? 'fog' : h.includes('clear') ? 'clear' : h.includes('overcast') ? 'overcast'
       : w < 0.45 ? 'overcast' : w < 0.65 ? 'clear' : w < 0.85 ? 'rain' : 'fog';
     this.cond = conditions(this.light, this.weather);
-    Object.assign(this, { enemies: [], particles: [], tracers: [], bleeds: [], hp: { ...ZONE_HP }, elapsed: 0, left: RAID_SECONDS, heat: 1, shots: 0, hitsDone: 0, kills: 0,
-      extractT: 0, over: false, combat: false, paused: false, stance: 'stand', lean: 0, ads: 0, adsToggled: false, stam: 1, vx: 0, vy: 0, torch: this.light === 'night', gi: 0, swapT: 0, hitFlash: 0, leanDir: 0 });
+    Object.assign(this, { foes: [], squads: [], particles: [], tracers: [], nades: [], smokes: [], roofs: [], awnings: [], canopies: [], body: newBody(), elapsed: 0, left: RAID_SECONDS, heat: 1,
+      shots: 0, hitsDone: 0, kills: 0, extractT: 0, over: false, combat: false, paused: false, stance: 'stand', lean: 0, ads: 0, adsToggled: false, stam: 1, vx: 0, vy: 0,
+      torch: this.light === 'night', gi: 0, swapT: 0, hitFlash: 0, leanDir: 0, blind: 0, using: null, gHeld: -1, throwT: 0, nadeSel: 'frag' });
+    this.meds = Object.fromEntries(MEDS.map((m) => [m.id, m.uses])) as Record<MedId, number>;
+    this.nadeInv = { frag: 2, smoke: 1, flash: 1 };
     this.guns = [new Gun(WEAPONS.hx4), new Gun(WEAPONS.p19)];
   }
 
   preload() {
     const B = import.meta.env.BASE_URL + 'assets/';
+    this.load.on('progress', (v: number) => { const p = this.loading.querySelector('.pct'); if (p) p.textContent = `· ${Math.round(v * 100)}%`; });
+    this.load.once('filecomplete-json-marlow', (_k: string, _t: string, L: Level) => {
+      for (let y = 0; y < L.ground.rows; y++) for (let x = 0; x < L.ground.cols; x++) this.load.image(`g_${x}_${y}`, B + L.ground.path.replace('{x}', String(x)).replace('{y}', String(y)));
+      for (const r of L.roofs) this.load.image(`roof_${r.id}`, `${B}img/${r.img}`);
+      for (const a of L.awnings) this.load.image(a.img, `${B}img/${a.img}`);
+    });
     this.load.json('marlow', B + 'marlow.json');
-    ['marlow_ground', 'diner_roof', 'diner_awning', 'coalition'].forEach((k) => this.load.image(k, `${B}img/${k}.png`));
+    this.load.image('coalition', `${B}img/coalition.png`);
+    for (let i = 0; i < 4; i++) this.load.image(`canopy_${i}`, `${B}img/canopy_${i}.png`);
     for (const g of Object.keys(WEAPONS)) { this.load.image(`op_${g}`, `${B}img/op_${g}.png`); this.load.image(`op_${g}_prone`, `${B}img/op_${g}_prone.png`); }
   }
 
   create() {
+    this.loading.remove();
     this.L = this.cache.json.get('marlow');
-    const L = this.L;
+    const L = this.L, T = L.ground.tile * PPM;
     this.windows = L.windows.map((w) => ({ ...w }));
     this.doors = L.doors.map((d) => { const a = (d.start === 'open' ? d.open : d.closed) * D2R; return { id: d.id, hx: d.hinge[0], hy: d.hinge[1], len: d.len, closed: d.closed * D2R, open: d.open * D2R, ang: a, target: a }; });
     this.rebuildSolids();
-    this.add.image(0, 0, 'marlow_ground').setOrigin(0);
+    // AI walking grid: everything solid, with door gaps carved back open
+    const gaps: Rect[] = this.doors.map((d) => { const ex = d.hx + Math.cos(d.closed) * d.len, ey = d.hy + Math.sin(d.closed) * d.len; return [Math.min(d.hx, ex) - 0.4, Math.min(d.hy, ey) - 0.4, Math.max(d.hx, ex) + 0.4, Math.max(d.hy, ey) + 0.4]; });
+    this.nav = new Nav(L.w, L.h, L.colliders.map((c) => c.r), { passable: gaps });
+    for (let y = 0; y < L.ground.rows; y++) for (let x = 0; x < L.ground.cols; x++) this.add.image(x * T, y * T, `g_${x}_${y}`).setOrigin(0);
     this.decals = this.add.graphics().setDepth(4);
-    this.plates = L.targets.filter((t) => t.kind === 'plate').map((t) => ({ x: t.x, y: t.y, hit: 0 }));
-    const pp = L.targets.find((t) => t.kind === 'paper'); if (pp) this.paper = { x: pp.x, y: pp.y };
     this.drawStatic();
     this.doorG = this.add.graphics().setDepth(9);
-    L.enemies.forEach((e, i) => {
-      const s = this.add.image(e.x * PPM, e.y * PPM, 'coalition').setDepth(10);
-      this.enemies.push({ id: 'e' + i, x: e.x, y: e.y, facing: e.facing * D2R, alive: true, hp: 100, seen: 0, cool: 1.5, s, vis: 0, heard: 0 });
-    });
+    for (const sq of L.squads) {
+      const squad = makeSquad(sq.id, sq.patrol); squad.flankSide = sq.id === 'A' ? 1 : -1; this.squads.push(squad);
+      sq.members.forEach(([x, y, f], i) => {
+        const roles: Role[] = ['point', 'flank', 'cover'];
+        const a = makeAgent(`${sq.id}${i}`, sq.id, roles[i % 3], x, y, f);
+        this.foes.push({ a, s: this.add.image(x * PPM, y * PPM, 'coalition').setDepth(10).setAlpha(0), vis: 0, stepAcc: 0, blind: 0, inside: -1, ox: x, oy: y });
+      });
+    }
     [this.x, this.y] = L.player;
     this.player = this.add.image(this.x * PPM, this.y * PPM, 'op_hx4').setDepth(11);
     this.fxg = this.add.graphics().setDepth(12);
-    this.roof = this.add.image(L.roof.x * PPM, L.roof.y * PPM, 'diner_roof').setOrigin(0).setDepth(20).setAlpha(0);
-    this.awning = this.add.image(L.awning.x * PPM, L.awning.y * PPM, 'diner_awning').setOrigin(0).setDepth(20);
+    for (const r of L.roofs) this.roofs.push({ img: this.add.image(r.x * PPM, r.y * PPM, `roof_${r.id}`).setOrigin(0).setDepth(20), inside: r.inside });
+    for (const a of L.awnings) this.awnings.push({ img: this.add.image(a.x * PPM, a.y * PPM, a.img).setOrigin(0).setDepth(20), under: a.under });
+    for (const t of L.trees) {
+      const img = this.add.image(t.x * PPM, t.y * PPM, `canopy_${t.img}`).setDepth(22).setRotation((t.x * 13 + t.y * 7) % 6.28);
+      img.setScale(t.r / (t.img === 3 ? 2.3 : 3.0)); this.canopies.push({ img, x: t.x, y: t.y, r: t.r });
+    }
+    this.smokeG = this.add.graphics().setDepth(23);
     this.dbgG = this.add.graphics().setDepth(40);
     const cam = this.cameras.main; cam.setBounds(0, 0, L.w * PPM, L.h * PPM); cam.setBackgroundColor('#000');
     cam.setZoom(this.zoomFor()); this.lit = new Lighting(this, this.cond);
     this.scale.on('resize', this.fit, this); cam.centerOn(this.x * PPM, this.y * PPM);
 
     const kb = this.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,ONE,TWO,ESC,BACKTICK') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,G,B,ONE,TWO,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,BACKTICK') as Record<string, Phaser.Input.Keyboard.Key>;
     this.keys.H.on('down', () => this.hud.toggle());
     this.keys.X.on('down', () => { if (this.gun.cycleMode()) { sfxReload('mode'); this.hudDirty = true; } else this.say(`${this.gun.def.name}: ${this.gun.def.modes[0].toLowerCase()} only`); });
     this.keys.C.on('down', () => this.setStance(this.stance === 'crouch' ? 'stand' : 'crouch'));
     this.keys.Z.on('down', () => this.setStance(this.stance === 'prone' ? 'crouch' : 'prone'));
-    this.keys.R.on('down', () => { if (this.swapT <= 0 && this.gun.reload()) { sfxReload(this.gun.def.perShell ? 'shell' : 'mag'); this.hudDirty = true; } });
-    this.keys.T.on('down', () => { this.say(`${this.gun.def.name}: ${this.gun.check()}`); this.hudDirty = true; });
+    this.keys.R.on('down', () => { if (this.swapT <= 0 && !this.using && this.gun.reload()) { sfxReload(this.gun.def.perShell ? 'shell' : 'mag'); this.hudDirty = true; } });
+    this.keys.T.on('down', () => { this.say(`${this.gun.def.name}: ${this.gun.check()}`); });
     this.keys.F.on('down', () => this.interact());
     this.keys.L.on('down', () => { this.torch = !this.torch; sfxClick(); });
+    this.keys.B.on('down', () => { const ks: NadeKind[] = ['frag', 'smoke', 'flash']; this.nadeSel = ks[(ks.indexOf(this.nadeSel) + 1) % 3]; sfxReload('mode'); this.hudDirty = true; });
+    this.keys.G.on('down', () => { if (this.nadeInv[this.nadeSel] > 0 && this.throwT <= 0 && !this.using) { this.gHeld = this.elapsed; sfxPin(); } else if (!this.nadeInv[this.nadeSel]) this.say(`No ${NADE[this.nadeSel].name.toLowerCase()}s left`); });
+    this.keys.G.on('up', () => this.releaseNade());
+    ([['FOUR', 'bandage'], ['FIVE', 'tourniquet'], ['SIX', 'splint'], ['SEVEN', 'painkillers'], ['EIGHT', 'surgical']] as [string, MedId][])
+      .forEach(([k, id]) => this.keys[k].on('down', () => this.useMed(id)));
     const lean = (d: number) => { if (settings.leanToggle) this.leanDir = this.leanDir === d ? 0 : d; };
     this.keys.Q.on('down', () => lean(-1)); this.keys.E.on('down', () => lean(1));
     this.keys.ONE.on('down', () => this.swapTo(0)); this.keys.TWO.on('down', () => this.swapTo(1));
@@ -128,26 +168,32 @@ export class RaidScene extends Phaser.Scene {
     this.input.mouse?.disableContextMenu();
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => { if (p.rightButtonDown() && settings.adsToggle) this.adsToggled = !this.adsToggled; });
 
-    this.bus.on('shot', (e) => { if (e.by === 'player') this.enemiesHear(e.x, e.y, e.loud); });
-    this.bus.on('step', (e) => { if (e.run) this.enemiesHear(e.x, e.y, 12 * this.cond.hearing); });
+    // what enemies hear
+    this.bus.on('shot', (e) => { if (e.by === 'player') this.enemiesHear(e.x, e.y, e.loud, 'shot'); });
+    this.bus.on('step', (e) => this.enemiesHear(e.x, e.y, (e.run ? 14 : e.surface === 'gravel' ? 6 : 3.5) * this.cond.hearing, 'step'));
+    this.bus.on('glass', (e) => this.enemiesHear(e.x, e.y, 30, 'glass'));
+    this.bus.on('boom', (e) => this.enemiesHear(e.x, e.y, e.kind === 'smoke' ? 15 : 70, 'boom'));
 
     this.hud.heat(this.heat); this.hud.stance('STAND');
     this.hud.location(null, `MARLOW · MAIN STREET · ${this.cond.label}`);
     this.refreshBody();
     if (settings.exploreMusic) playMusic(EXPLORE_TRACKS, { volume: 0.45, fade: 6000 }); else stopMusic(2000);
     (window as unknown as { __raid?: RaidScene }).__raid = this;   // handy for automated playtests
-    this.events.once('shutdown', () => { [this.hud, this.xh, this.blood, this.dbg].forEach((u) => u.destroy()); this.bus.clear(); this.scale.off('resize', this.fit, this); this.lit.destroy(); });
+    this.events.once('shutdown', () => {
+      [this.hud, this.xh, this.blood, this.dbg].forEach((u) => u.destroy()); this.flashed.remove(); this.loading.remove();
+      this.bus.clear(); this.scale.off('resize', this.fit, this); this.lit.destroy();
+    });
   }
 
   // ------------------------------------------------------------------ setup helpers
   private get gun() { return this.guns[this.gi]; }
   /** 11.25 m of world vertically on any screen (falls back to the window size if the game hasn't been laid out yet). */
   private zoomFor() { return Math.max(200, this.scale.height || innerHeight) / 1080; }
-  private fit() { this.cameras.main.setZoom(this.zoomFor()); this.lit?.resize(); }   // 11.25 m of world vertically on any screen
+  private fit() { this.cameras.main.setZoom(this.zoomFor()); this.lit?.resize(); }
   private rebuildSolids() {
     this.solids = this.L.colliders.map((c) => {
       if (c.m === 'glass' && this.windows[c.win!]?.broken) return { r: c.r, m: 'low' as Material, id: c.win };
-      return { r: c.r, m: c.m, id: c.win };
+      return { r: c.r, m: c.m, id: c.tree ? 'tree' : c.win };
     });
     this.moveSolids = this.L.colliders.map((c) => c.r);
     for (const d of this.doors) {
@@ -158,12 +204,14 @@ export class RaidScene extends Phaser.Scene {
       }
     }
   }
+  /** Solids within `r` metres of a point (cheap culling for sight and light). */
+  private near(x: number, y: number, r: number) { return this.solids.filter((s) => s.r[2] > x - r && s.r[0] < x + r && s.r[3] > y - r && s.r[1] < y + r); }
+  /** Same, for sight: thin tree trunks stop bullets but don't hide what's behind them. */
+  private nearSight(x: number, y: number, r: number) { return this.near(x, y, r).filter((s) => s.id !== 'tree'); }
   private drawStatic() {
-    const g = this.decals;
-    for (const p of this.plates) { g.fillStyle(0x3a3a3a, 1).fillRect(p.x * PPM - 3, p.y * PPM, 6, 40); g.fillStyle(0x8a8c8e, 1).fillCircle(p.x * PPM, p.y * PPM, 0.22 * PPM); g.lineStyle(3, 0x2a2a2a).strokeCircle(p.x * PPM, p.y * PPM, 0.22 * PPM); }
-    const pp = this.paper; g.fillStyle(0xd8d0b8, 1).fillRect(pp.x * PPM - 24, pp.y * PPM - 30, 48, 60); g.fillStyle(0x2a2a2a, 1).fillCircle(pp.x * PPM, pp.y * PPM - 14, 9).fillRect(pp.x * PPM - 14, pp.y * PPM - 4, 28, 30);
-    g.fillStyle(0x4a3a2a, 1).fillRect(RACK.x * PPM - 60, RACK.y * PPM - 12, 120, 24); g.fillStyle(0x6a5a46, 1).fillRect(RACK.x * PPM - 60, RACK.y * PPM - 12, 120, 5);
-    for (let i = 0; i < 4; i++) g.fillStyle(0x1d1e20, 1).fillRect(RACK.x * PPM - 50 + i * 30, RACK.y * PPM - 30, 4, 46);
+    const g = this.decals, [rx, ry] = this.L.rack;
+    g.fillStyle(0x4a3a2a, 1).fillRect(rx * PPM - 60, ry * PPM - 12, 120, 24); g.fillStyle(0x6a5a46, 1).fillRect(rx * PPM - 60, ry * PPM - 12, 120, 5);
+    for (let i = 0; i < 4; i++) g.fillStyle(0x1d1e20, 1).fillRect(rx * PPM - 50 + i * 30, ry * PPM - 30, 4, 46);
   }
 
   // ------------------------------------------------------------------ actions
@@ -175,17 +223,19 @@ export class RaidScene extends Phaser.Scene {
   }
   private swapTo(i: number) {
     if (i === this.gi || this.swapT > 0) return;
-    this.gi = i; this.swapT = i === 1 ? 0.45 : 0.7; sfxReload('mode'); this.updateSprite(); this.hudDirty = true;
+    this.cancelMed(); this.gi = i; this.swapT = i === 1 ? 0.45 : 0.7; sfxReload('mode'); this.updateSprite(); this.hudDirty = true;
   }
   private updateSprite() { this.player.setTexture(`op_${this.gun.def.id}${this.stance === 'prone' ? '_prone' : ''}`); }
+  private doorMid(d: Door): Pt { return [d.hx + Math.cos(d.closed) * d.len / 2, d.hy + Math.sin(d.closed) * d.len / 2]; }
   private interact() {
     let best: Door | null = null, bd = 1.4;
-    for (const d of this.doors) { const mx = d.hx + Math.cos(d.closed) * d.len / 2, my = d.hy + Math.sin(d.closed) * d.len / 2, dd = Math.hypot(this.x - mx, this.y - my); if (dd < bd) { bd = dd; best = d; } }
+    for (const d of this.doors) { const [mx, my] = this.doorMid(d), dd = Math.hypot(this.x - mx, this.y - my); if (dd < bd) { bd = dd; best = d; } }
     if (best) {
       const isOpen = Math.abs(wrapAngle(best.target - best.closed)) > 0.1;
-      best.target = isOpen ? best.closed : best.open; sfxDoor(!isOpen); this.bus.emit('door', { id: best.id, open: !isOpen }); return;
+      best.target = isOpen ? best.closed : best.open; sfxDoor(!isOpen); this.bus.emit('door', { id: best.id, open: !isOpen });
+      this.enemiesHear(best.hx, best.hy, 6, 'step'); return;
     }
-    if (Math.hypot(this.x - RACK.x, this.y - RACK.y) < 1.6) {
+    if (Math.hypot(this.x - this.L.rack[0], this.y - this.L.rack[1]) < 1.6) {
       const cur = PRIMARIES.indexOf(this.guns[0].def.id), next = PRIMARIES[(cur + 1) % PRIMARIES.length];
       this.guns[0] = new Gun(WEAPONS[next]); this.gi = 0; this.swapT = 0.8; sfxReload('mag'); this.updateSprite();
       this.say(`Took the ${WEAPONS[next].name} (${WEAPONS[next].caliber})`);
@@ -203,24 +253,87 @@ export class RaidScene extends Phaser.Scene {
     } else document.getElementById('pause')?.remove();
   }
   private spreadCtx(): SpreadCtx {
-    return { ads: this.ads, speed: Math.hypot(this.vx, this.vy), running: this.elapsed - this.lastRun < 0.05, stance: this.stance, armHurt: this.hp.larm < 30 || this.hp.rarm < 30 };
+    return { ads: this.ads, speed: Math.hypot(this.vx, this.vy), running: this.elapsed - this.lastRun < 0.05, stance: this.stance, armHurt: armsHurt(this.body) || felt(this.body) > 0.6 };
   }
   /** Where your eyes and muzzle are, including the lean (never pushed through a wall). */
   private viewOrigin(): [number, number] {
     if (Math.abs(this.lean) < 0.01) return [this.x, this.y];
     const want = this.lean * 0.45, a = this.facing + (want > 0 ? Math.PI / 2 : -Math.PI / 2);
-    const tr = traceShot(this.solids.filter((s) => s.m !== 'low' && s.m !== 'glass'), [], this.x, this.y, a, Math.abs(want), 0);
+    const tr = traceShot(this.near(this.x, this.y, 2).filter((s) => s.m !== 'low' && s.m !== 'glass'), [], this.x, this.y, a, Math.abs(want), 0);
     const d = Math.max(0, Math.min(Math.abs(want), tr.end - 0.2));
     return [this.x + Math.cos(a) * d, this.y + Math.sin(a) * d];
   }
 
+  // ------------------------------------------------------------------ meds
+  private useMed(id: MedId) {
+    if (this.using?.id === id) return this.cancelMed('Stopped');
+    if (this.meds[id] <= 0) return this.say(`No ${MED[id].name.toLowerCase()} left`);
+    const why = cantUse(this.body, id); if (why) return this.say(why);
+    this.using = { id, t: 0 }; sfxMed('rip'); this.hudDirty = true;
+  }
+  private cancelMed(msg?: string) { if (!this.using) return; this.using = null; if (msg) this.say(msg); this.hudDirty = true; }
+
+  // ------------------------------------------------------------------ grenades
+  private releaseNade() {
+    if (this.gHeld < 0) return;
+    const held = this.elapsed - this.gHeld; this.gHeld = -1;
+    if (this.nadeInv[this.nadeSel] <= 0) return;
+    const p = this.input.activePointer, [vx0, vy0] = this.viewOrigin(), under = held < 0.25;
+    const tx = under ? vx0 + Math.cos(this.facing) * 5 : p.worldX / PPM, ty = under ? vy0 + Math.sin(this.facing) * 5 : p.worldY / PPM;
+    this.nades.push(throwNade(this.nadeSel, vx0, vy0, tx, ty, 'player', under || this.stance === 'prone'));
+    this.nadeInv[this.nadeSel]--; this.throwT = 0.6; sfxToss(); this.hudDirty = true;
+    if (!this.nadeInv[this.nadeSel]) { const k = (['frag', 'smoke', 'flash'] as NadeKind[]).find((q) => this.nadeInv[q] > 0); if (k) this.nadeSel = k; }
+  }
+  private explode(n: Nade) {
+    const dist = Math.hypot(n.x - this.x, n.y - this.y), pan = Phaser.Math.Clamp((n.x - this.x) / 15, -1, 1);
+    this.bus.emit('boom', { x: n.x, y: n.y, kind: n.kind });
+    if (n.kind === 'smoke') { this.smokes.push({ x: n.x, y: n.y, r: 0, age: 0 }); sfxHiss(dist); return; }
+    if (n.kind === 'flash') {
+      const [vx0, vy0] = this.viewOrigin(), sh = shielding(this.near(n.x, n.y, 14), [n.x, n.y], [vx0, vy0]);
+      let k = 0;
+      if (dist < NADE.flash.radius && sh > 0) {
+        const look = Math.abs(wrapAngle(Math.atan2(n.y - vy0, n.x - vx0) - this.facing)) < 70 * D2R ? 1 : 0.35;
+        k = Math.min(1, (1 - dist / NADE.flash.radius) * 1.6) * look * sh; this.blind = Math.max(this.blind, 5 * k);
+      }
+      sfxFlash(dist, k);
+      for (const f of this.foes) if (f.a.alive) {
+        const d = Math.hypot(f.a.x - n.x, f.a.y - n.y);
+        if (d < NADE.flash.radius && shielding(this.near(n.x, n.y, 14), [n.x, n.y], [f.a.x, f.a.y]) > 0) {
+          const look = Math.abs(wrapAngle(Math.atan2(n.y - f.a.y, n.x - f.a.x) - f.a.facing)) < 70 * D2R ? 1 : 0.4;
+          f.blind = Math.max(f.blind, 5 * Math.min(1, (1 - d / NADE.flash.radius) * 1.6) * look);
+        }
+      }
+      for (let i = 0; i < 20; i++) this.particles.push({ x: n.x, y: n.y, vx: (this.rand() - 0.5) * 8, vy: (this.rand() - 0.5) * 8, life: 0.15, max: 0.15, c: 0xffffff, size: 6 });
+      this.flash = 0.12; return;
+    }
+    // frag
+    sfxBoom(dist, pan); this.cameras.main.shake(380, Math.min(0.03, 0.25 / (2 + dist)) * settings.shake);
+    const near = this.near(n.x, n.y, NADE.frag.radius + 1);
+    for (let i = 0; i < 40; i++) { const a = this.rand() * 6.28, s = 2 + this.rand() * 9; this.particles.push({ x: n.x, y: n.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6, max: 0.6, c: i % 3 ? 0x6a6458 : 0xffc070, size: 6 + this.rand() * 10 }); }
+    this.decals.fillStyle(0x1a1816, 0.75).fillCircle(n.x * PPM, n.y * PPM, 0.9 * PPM); this.decals.fillStyle(0x0d0c0b, 0.8).fillCircle(n.x * PPM, n.y * PPM, 0.4 * PPM);
+    this.flash = 0.1;
+    // you
+    const [vx0, vy0] = this.viewOrigin(), sh = shielding(near, [n.x, n.y], [vx0, vy0]) * (this.stance === 'prone' ? 0.6 : 1);
+    const dmg = fragDamage(dist) * sh;
+    if (dmg > 1) {
+      for (let i = 0; i < 3; i++) this.takeHit(dmg / 3, n.by === 'player' ? 'your own grenade' : 'Coalition frag grenade', true);
+    }
+    for (const f of this.foes) if (f.a.alive) {
+      const d = Math.hypot(f.a.x - n.x, f.a.y - n.y), dm = fragDamage(d) * shielding(near, [n.x, n.y], [f.a.x, f.a.y]);
+      if (dm > 1) this.hurtFoe(f, dm, f.a.x, f.a.y, Math.atan2(f.a.y - n.y, f.a.x - n.x), true);
+    }
+    for (const w of this.windows) if (!w.broken && Math.hypot((w.r[0] + w.r[2]) / 2 - n.x, (w.r[1] + w.r[3]) / 2 - n.y) < 6) this.breakWindow(w.id);
+  }
+
+  // ------------------------------------------------------------------ shooting
   private fire() {
     const g = this.gun, ctx = this.spreadCtx();
-    if (this.swapT > 0 || this.stanceT > 0 || this.elapsed - this.lastRun < 0.3) return;
+    if (this.swapT > 0 || this.stanceT > 0 || this.elapsed - this.lastRun < 0.3 || this.throwT > 0 || this.gHeld >= 0) return;
+    if (this.using) return this.cancelMed('Stopped treatment');
     const offs = g.fire(ctx, this.rand);
     if (offs === null) { sfxClick(); this.say('Empty · R to reload'); return; }
     if (!offs.length) return;
-    this.shots++; this.hudDirty = true;
+    this.shots++; this.hudDirty = true; this.lastShot = this.elapsed;
     const [vx0, vy0] = this.viewOrigin(), d = g.def;
     const mx = vx0 + Math.cos(this.facing) * 0.75, my = vy0 + Math.sin(this.facing) * 0.75;
     sfxGun({ power: d.damage > 60 ? 1.4 : d.damage > 40 ? 1.15 : d.pellets > 1 ? 1.3 : d.damage > 30 ? 1 : 0.7, suppressed: d.suppressed, shotgun: d.pellets > 1 });
@@ -228,34 +341,36 @@ export class RaidScene extends Phaser.Scene {
     this.kick = d.kick; this.flash = d.suppressed ? 0.03 : 0.06;
     this.cameras.main.shake(70, d.shake * settings.shake * (1 - 0.4 * this.ads));
     if (this.shots % 15 === 0) { this.heat = Math.min(5, this.heat + 1); this.hud.heat(this.heat); }
-    const targets: Target[] = [
-      ...this.enemies.filter((e) => e.alive).map((e) => ({ id: e.id, x: e.x, y: e.y, r: 0.28 })),
-      ...this.plates.map((p, i) => ({ id: 'plate' + i, x: p.x, y: p.y, r: 0.22 })),
-      { id: 'paper', x: this.paper.x, y: this.paper.y - 0.1, r: 0.3 }];
+    const targets: Target[] = this.foes.filter((f) => f.a.alive).map((f) => ({ id: f.a.id, x: f.a.x, y: f.a.y, r: 0.28, lowCover: f.a.stance === 'crouch' }));
+    const solids = this.near(mx, my, 120);
     for (const off of offs) {
-      const a = this.facing + off, tr = traceShot(this.solids, targets, mx, my, a, 120, d.pen);
+      const a = this.facing + off, tr = traceShot(solids, targets, mx, my, a, 120, d.pen);
       this.tracers.push({ x0: mx, y0: my, x1: mx + Math.cos(a) * tr.end, y1: my + Math.sin(a) * tr.end, t: 0.05, c: 0xffe6a0 });
       for (const ev of tr.events) this.impact(ev.x, ev.y, ev.m, ev.through, a, ev.id);
-      if (tr.hit) this.hitTarget(tr.hit.target.id, tr.hit.energy * d.damage * g.falloff(tr.hit.t), tr.hit.t, mx + Math.cos(a) * tr.hit.t, my + Math.sin(a) * tr.hit.t, a, d.pen);
-      else if (!tr.events.length || tr.events[tr.events.length - 1].through) this.impact(mx + Math.cos(a) * tr.end, my + Math.sin(a) * tr.end, 'ground', false, a);
+      if (tr.hit) {
+        const f = this.foes.find((q) => q.a.id === tr.hit!.target.id)!;
+        this.hitsDone++; this.hurtFoe(f, tr.hit.energy * d.damage * g.falloff(tr.hit.t), mx + Math.cos(a) * tr.hit.t, my + Math.sin(a) * tr.hit.t, a, false, d.pen);
+      } else if (!tr.events.length || tr.events[tr.events.length - 1].through) this.impact(mx + Math.cos(a) * tr.end, my + Math.sin(a) * tr.end, 'ground', false, a);
+      // near misses rattle them
+      for (const f of this.foes) if (f.a.alive && f.a.id !== tr.hit?.target.id) {
+        const t = (f.a.x - mx) * Math.cos(a) + (f.a.y - my) * Math.sin(a);
+        if (t > 0 && t < tr.end && Math.abs(-(f.a.x - mx) * Math.sin(a) + (f.a.y - my) * Math.cos(a)) < 1.5) hear(f.a, this.squadOf(f.a), mx, my, 'shot', this.aiWorld());
+      }
     }
     this.decals.fillStyle(0xc4a048, 1).fillRect((this.x + Math.cos(this.facing + 1.7) * 0.45 + (this.rand() - 0.5) * 0.4) * PPM, (this.y + Math.sin(this.facing + 1.7) * 0.45 + (this.rand() - 0.5) * 0.4) * PPM, 6, 2);
     this.startCombat();
   }
-  private hitTarget(id: string, dmg: number, dist: number, hx: number, hy: number, a: number, pen: number) {
-    if (id.startsWith('plate')) { const p = this.plates[+id.slice(5)]; p.hit = 0.25; sfxPlate(dist); this.spark(hx, hy, a, 6); this.hitsDone++; return; }
-    if (id === 'paper') { this.decals.fillStyle(0x111111, 1).fillCircle(hx * PPM, hy * PPM, 2.5); this.hitsDone++; return; }
-    const e = this.enemies.find((x) => x.id === id); if (!e) return;
-    this.hitsDone++;
+  private hurtFoe(f: Foe, dmg: number, hx: number, hy: number, a: number, blast: boolean, pen = 0.7) {
     const r = this.rand(), zone = r < 0.07 ? 'head' : r < 0.5 ? 'thorax' : r < 0.62 ? 'stomach' : 'limb';
-    let dealt = dmg * (zone === 'head' ? 3 : zone === 'limb' ? 0.65 : 1);
-    if (zone === 'thorax' && this.rand() < 0.7 && pen < 0.8) dealt = 6;   // Coalition heavy armour plate
-    e.hp -= dealt; e.seen = Math.max(e.seen, 1); e.heard = 1;
+    let dealt = blast ? dmg : dmg * (zone === 'head' ? 3 : zone === 'limb' ? 0.65 : 1);
+    if (!blast && zone === 'thorax' && this.rand() < 0.7 && pen < 0.8) dealt = 6;   // Coalition heavy armour plate
+    f.a.hp -= dealt; f.a.aware = Math.max(f.a.aware, 1);
+    if (f.a.state !== 'combat') hear(f.a, this.squadOf(f.a), this.x, this.y, 'shot', this.aiWorld());
     sfxFlesh(); this.bleedFx(hx, hy, a, dealt > 10 ? 10 : 3);
-    if (e.hp <= 0 && e.alive) {
-      e.alive = false; this.kills++; this.heat = Math.min(5, this.heat + 1); this.hud.heat(this.heat);
-      e.s.setTint(0x6a6a6a);
-      this.decals.fillStyle(0x4a0f0c, 0.85).fillEllipse(e.x * PPM + 14, e.y * PPM + 8, 70, 46);
+    if (f.a.hp <= 0 && f.a.alive) {
+      f.a.alive = false; f.a.state = 'dead'; this.kills++; this.heat = Math.min(5, this.heat + 1); this.hud.heat(this.heat);
+      f.s.setTint(0x6a6a6a);
+      this.decals.fillStyle(0x4a0f0c, 0.85).fillEllipse(f.a.x * PPM + 14, f.a.y * PPM + 8, 70, 46);
     }
   }
   private impact(x: number, y: number, m: string, through: boolean, a: number, id?: string | number) {
@@ -271,15 +386,17 @@ export class RaidScene extends Phaser.Scene {
     if (!through) sfxImpact(m, dist);
   }
   private breakWindow(id: number) {
-    const w = this.windows[id]; w.broken = true; this.rebuildSolids();
-    const [x0, y0, x1, y1] = w.r; sfxGlass(Math.hypot((x0 + x1) / 2 - this.x, y0 - this.y));
-    this.bus.emit('glass', { id, x: (x0 + x1) / 2, y: y0 });
-    const g = this.decals; g.fillStyle(0x2a2e30, 1).fillRect(x0 * PPM, y0 * PPM + 5, (x1 - x0) * PPM, (y1 - y0) * PPM - 10);
+    const w = this.windows[id]; if (w.broken) return; w.broken = true; this.rebuildSolids();
+    const [x0, y0, x1, y1] = w.r, horiz = x1 - x0 > y1 - y0;
+    sfxGlass(Math.hypot((x0 + x1) / 2 - this.x, (y0 + y1) / 2 - this.y));
+    this.bus.emit('glass', { id, x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
+    const g = this.decals; g.fillStyle(0x2a2e30, 1).fillRect(x0 * PPM + (horiz ? 0 : 5), y0 * PPM + (horiz ? 5 : 0), (x1 - x0) * PPM - (horiz ? 0 : 10), (y1 - y0) * PPM - (horiz ? 10 : 0));
     for (let i = 0; i < 70; i++) {
-      const sx = x0 + this.rand() * (x1 - x0), side = this.rand() < 0.6 ? 1 : -1, sy = (y0 + y1) / 2 + side * (0.2 + this.rand() * 1.2), s = 2 + this.rand() * 4;
+      const side = this.rand() < 0.6 ? 1 : -1, off = side * (0.2 + this.rand() * 1.2);
+      const sx = horiz ? x0 + this.rand() * (x1 - x0) : (x0 + x1) / 2 + off, sy = horiz ? (y0 + y1) / 2 + off : y0 + this.rand() * (y1 - y0), s = 2 + this.rand() * 4;
       g.fillStyle(this.rand() < 0.7 ? 0xc6dce2 : 0x8aa6b0, 0.9).fillTriangle(sx * PPM, sy * PPM, sx * PPM + s, sy * PPM + 1, sx * PPM + 1, sy * PPM + s);
     }
-    for (let i = 0; i < 14; i++) this.particles.push({ x: x0 + this.rand() * (x1 - x0), y: (y0 + y1) / 2, vx: (this.rand() - 0.5) * 2, vy: (this.rand() - 0.3) * 3, life: 0.5, max: 0.5, c: 0xd8eef2, size: 3 });
+    for (let i = 0; i < 14; i++) this.particles.push({ x: x0 + this.rand() * (x1 - x0), y: y0 + this.rand() * (y1 - y0), vx: (this.rand() - 0.5) * 2, vy: (this.rand() - 0.3) * 3, life: 0.5, max: 0.5, c: 0xd8eef2, size: 3 });
   }
   private dust(x: number, y: number, a: number, c: number, n: number) {
     for (let i = 0; i < n; i++) { const b = a + Math.PI + (this.rand() - 0.5) * 1.6, s = 0.5 + this.rand() * 1.8; this.particles.push({ x, y, vx: Math.cos(b) * s, vy: Math.sin(b) * s, life: 0.5, max: 0.5, c, size: 4 + this.rand() * 5 }); }
@@ -292,46 +409,43 @@ export class RaidScene extends Phaser.Scene {
     this.decals.fillStyle(0x5a120e, 0.8).fillCircle((x + Math.cos(a) * 0.5) * PPM, (y + Math.sin(a) * 0.5) * PPM, 4 + this.rand() * 8);
   }
   private startCombat() { if (!this.combat) { this.combat = true; stopMusic(5000); } }
-  private enemiesHear(x: number, y: number, loud: number) {
-    for (const e of this.enemies) if (e.alive && Math.hypot(e.x - x, e.y - y) < loud) { e.heard = 1; e.seen = Math.max(e.seen, 0.5); }
+  private squadOf(a: Agent) { return this.squads.find((s) => s.id === a.squad)!; }
+  private aiWorld(): AIWorld { return { nav: this.nav, solids: this.solids, time: this.elapsed, rand: this.rand }; }
+  private enemiesHear(x: number, y: number, radius: number, kind: 'shot' | 'step' | 'glass' | 'boom') {
+    const w = this.aiWorld();
+    for (const f of this.foes) if (f.a.alive && Math.hypot(f.a.x - x, f.a.y - y) < radius) hear(f.a, this.squadOf(f.a), x, y, kind, w);
   }
 
   // ------------------------------------------------------------------ damage to you
-  private takeHit(dmg: number, by: string) {
-    const r = this.rand(), zone: Zone = r < 0.07 ? 'head' : r < 0.42 ? 'thorax' : r < 0.55 ? 'stomach' : r < 0.67 ? 'larm' : r < 0.79 ? 'rarm' : r < 0.9 ? 'lleg' : 'rleg';
-    this.hitFlash = 0.55; this.cameras.main.shake(140, 0.006 * settings.shake);
-    sfxFlesh();
-    if (zone === 'thorax' && this.rand() < 0.72) { this.hp.thorax -= 5; this.say('Plate took it'); }   // class 4 plate
-    else {
-      this.damage(zone, dmg);
-      if (this.rand() < 0.65) this.bleeds.push({ zone, rate: dmg > 30 ? 1.8 : 0.6 });
-    }
-    this.refreshBody();
-    if (this.hp.head <= 0 || this.hp.thorax <= 0) this.end('kia', by);
-  }
-  private damage(zone: Zone, dmg: number) {
-    if (this.hp[zone] > 0) { const left = this.hp[zone] - dmg; this.hp[zone] = Math.max(0, left); if (left >= 0) return; dmg = -left; }
-    // a blacked-out limb spreads further damage over the body
-    if (zone === 'head' || zone === 'thorax') return;
-    this.hp.thorax -= dmg * 0.35; this.hp.stomach = Math.max(0, this.hp.stomach - dmg * 0.35);
+  private takeHit(dmg: number, by: string, blast = false) {
+    const zone = hitZone(this.rand());
+    this.hitFlash = Math.min(0.8, this.hitFlash + 0.55); this.cameras.main.shake(140, 0.006 * settings.shake);
+    sfxFlesh(); this.cancelMed('Treatment interrupted');
+    if (!blast && zone === 'thorax' && this.rand() < 0.72) { damage(this.body, 'thorax', 4, this.rand, { bleed: 0 }); this.say('Plate took it'); }   // class 4 plate
+    else damage(this.body, zone, dmg, this.rand, { bleed: blast ? 0.8 : 0.65 });
+    this.killedBy = by; this.refreshBody();
+    if (this.body.dead) this.end('kia', by);
   }
   private refreshBody() {
-    const z: Partial<Record<Zone, ZoneState>> = {};
-    (Object.keys(ZONE_HP) as Zone[]).forEach((k) => { const f = this.hp[k] / ZONE_HP[k]; z[k] = f <= 0 ? 'black' : f < 0.35 ? 'crit' : f < 0.8 ? 'hurt' : 'ok'; });
-    const heavy = this.bleeds.some((b) => b.rate > 1), st: [string, string][] = [];
-    if (this.bleeds.length) st.push([heavy ? 'Heavy bleed' : 'Light bleed', heavy ? '#E0483E' : '#E8772E']);
-    if (this.hp.lleg < 30 || this.hp.rleg < 30) st.push(['Leg injured · slowed', '#E8772E']);
-    this.hud.body(z, st);
+    const b = this.body, z: Partial<Record<Zone, ZoneState>> = {};
+    for (const k of ZONES) { const f = b.hp[k] / ZONE_HP[k]; z[k] = f <= 0 ? 'black' : f < 0.35 ? 'crit' : f < 0.8 ? 'hurt' : 'ok'; }
+    const st: [string, string][] = [];
+    for (const bl of b.bleeds) st.push([`${bl.heavy ? 'Heavy' : 'Light'} bleed · ${NAMES[bl.zone]}`, bl.heavy ? '#E0483E' : '#E8772E']);
+    for (const f of b.fractures) st.push([`Fracture · ${NAMES[f]}`, '#E8772E']);
+    if (b.painkiller > 0) st.push([`Painkillers · ${Math.ceil(b.painkiller)} s`, 'rgba(236,234,228,.58)']);
+    else if (b.pain > 0.45) st.push(['In pain', '#E8772E']);
+    this.hud.body(z, st.slice(0, 4));
   }
   private hurtLevel() {
-    const tot = (Object.keys(ZONE_HP) as Zone[]).reduce((s, k) => s + this.hp[k] / ZONE_HP[k], 0) / 7;
-    return Math.min(1, (1 - tot) * 1.6 + this.bleeds.reduce((s, b) => s + b.rate, 0) * 0.08);
+    const b = this.body, tot = ZONES.reduce((s, k) => s + b.hp[k] / ZONE_HP[k], 0) / 7;
+    return Math.min(1, (1 - tot) * 1.5 + b.bleeds.reduce((s, x) => s + (x.heavy ? 0.25 : 0.08), 0) + felt(b) * 0.3);
   }
 
   private end(outcome: RaidResult['outcome'], killedBy?: string) {
     if (this.over) return; this.over = true; stopMusic(1500); this.xh.set(0, 0, 0, false, false);
-    const zone = this.L.zones.find((z) => inRect(this.x, this.y, z.rect));
-    this.onEnd({ outcome, place: zone?.name || 'Main Street', time: RAID_SECONDS - Math.max(0, this.left), shots: this.shots, hits: this.hitsDone, kills: this.kills, killedBy });
+    const zone = this.L.zones.find((z) => z.name && inRect(this.x, this.y, z.rect)) ?? this.L.zones.find((z) => inRect(this.x, this.y, z.rect));
+    this.onEnd({ outcome, place: zone?.name || zone?.area.replace('MARLOW · ', '').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) || 'Main Street',
+      time: RAID_SECONDS - Math.max(0, this.left), shots: this.shots, hits: this.hitsDone, kills: this.kills, killedBy });
   }
 
   // ------------------------------------------------------------------ the frame
@@ -339,17 +453,18 @@ export class RaidScene extends Phaser.Scene {
     if (this.over) return;
     const p = this.input.activePointer; p.updateWorldPoint(this.cameras.main);
     if (this.paused) { this.xh.set(p.x, p.y, 0, false, false); return; }
-    const dt = Math.min(0.05, deltaMs / 1000), k = this.keys, L = this.L, cam = this.cameras.main;
+    const dt = Math.min(0.05, deltaMs / 1000), k = this.keys, L = this.L, cam = this.cameras.main, b = this.body;
     this.elapsed += dt; this.left -= dt; this.hud.clock(this.left); if (this.left <= 0) return this.end('mia');
-    this.stanceT = Math.max(0, this.stanceT - dt); this.swapT = Math.max(0, this.swapT - dt);
+    this.stanceT = Math.max(0, this.stanceT - dt); this.swapT = Math.max(0, this.swapT - dt); this.throwT = Math.max(0, this.throwT - dt);
 
     // --- input → intent
     let ix = (k.D.isDown ? 1 : 0) - (k.A.isDown ? 1 : 0), iy = (k.S.isDown ? 1 : 0) - (k.W.isDown ? 1 : 0);
     const il = Math.hypot(ix, iy); if (il) { ix /= il; iy /= il; }
-    const adsWanted = settings.adsToggle ? this.adsToggled : p.rightButtonDown();
-    const legs = Math.min(this.hp.lleg / ZONE_HP.lleg, this.hp.rleg / ZONE_HP.rleg);
+    const adsWanted = (settings.adsToggle ? this.adsToggled : p.rightButtonDown()) && this.gHeld < 0;
+    const legs = legsHurt(b), pain = felt(b);
     if (k.SHIFT.isDown && il > 0 && this.stance === 'crouch') this.setStance('stand');   // sprinting stands you up
-    const running = k.SHIFT.isDown && il > 0 && this.stance === 'stand' && this.stam > 0.05 && legs > 0.3 && !adsWanted;
+    const running = k.SHIFT.isDown && il > 0 && this.stance === 'stand' && this.stam > 0.05 && !legs && !adsWanted && !this.using;
+    if (k.SHIFT.isDown && il > 0 && legs && this.noteT <= 0) this.say('Leg injured · can\'t run');
     if (running) this.lastRun = this.elapsed;
     this.ads += ((adsWanted && !running && this.swapT <= 0 ? 1 : 0) - this.ads) * Math.min(1, (dt / this.gun.def.adsTime) * 2.2);
     const leanWant = settings.leanToggle ? this.leanDir : (k.E.isDown ? 1 : 0) - (k.Q.isDown ? 1 : 0);
@@ -358,19 +473,18 @@ export class RaidScene extends Phaser.Scene {
 
     // --- movement with weight: speed up and slow down over time, never instant
     const base = this.stance === 'prone' ? 0.45 : this.stance === 'crouch' ? 0.9 : running ? 4.3 : 1.55;
-    const maxV = base * this.gun.def.speed * (1 - 0.45 * this.ads) * (legs < 0.3 ? 0.55 : legs < 0.8 ? 0.85 : 1) * (this.stanceT > 0 ? 0.3 : 1);
+    const maxV = base * this.gun.def.speed * (1 - 0.45 * this.ads) * (legs ? 0.6 : 1) * (1 - 0.25 * pain) * (this.stanceT > 0 ? 0.3 : 1) * (this.using ? 0.5 : 1);
     const accel = il ? (running ? 4.5 : 6) : 9;
     this.vx += (ix * maxV - this.vx) * Math.min(1, dt * accel); this.vy += (iy * maxV - this.vy) * Math.min(1, dt * accel);
-    this.stam = Phaser.Math.Clamp(this.stam + (running ? -0.11 : 0.07) * dt, 0, 1); this.hud.stamina(this.stam);
+    this.stam = Phaser.Math.Clamp(this.stam + (running ? -0.11 : 0.07 * (1 - pain * 0.5)) * dt, 0, 1); this.hud.stamina(this.stam);
     const ox = this.x, oy = this.y;
-    [this.x, this.y] = this.collide(this.x + this.vx * dt, this.y + this.vy * dt);
+    [this.x, this.y] = this.collide(this.x + this.vx * dt, this.y + this.vy * dt, this.stance === 'prone' ? 0.3 : 0.24);
     const moved = Math.hypot(this.x - ox, this.y - oy), speed = moved / dt;
-    // footsteps: heavy thumps, louder and shakier when running
     this.stepAcc += moved;
     const stride = running ? 1.35 : this.stance === 'prone' ? 0.9 : this.stance === 'crouch' ? 0.6 : 0.8;
+    const surf = L.surfaces.find((s) => inRect(this.x, this.y, s.r))?.s ?? 'concrete';
     if (this.stepAcc >= stride) {
       this.stepAcc = 0;
-      const surf = L.surfaces.find((s) => inRect(this.x, this.y, s.r))?.s ?? 'concrete';
       if (this.stance !== 'prone') sfxStep(surf, running);
       if (running) cam.shake(110, 0.0028 * settings.shake);
       this.bus.emit('step', { x: this.x, y: this.y, surface: surf, run: running });
@@ -380,7 +494,7 @@ export class RaidScene extends Phaser.Scene {
     this.aim = Math.atan2(p.worldY / PPM - this.y, p.worldX / PPM - this.x);
     const turn = 520 * D2R * this.gun.def.turn * (1 - 0.35 * this.ads) * (this.stance === 'prone' ? 0.45 : 1) * dt;
     this.facing += Phaser.Math.Clamp(wrapAngle(this.aim - this.facing), -turn, turn);
-    const sway = (this.stam < 0.3 ? 2 : 1) * (this.hp.larm < 30 || this.hp.rarm < 30 ? 1.6 : 1) * (1 - 0.6 * this.ads) * 0.006;
+    const sway = (this.stam < 0.3 ? 2 : 1) * (armsHurt(b) ? 1.6 : 1) * (1 + pain * 1.5) * (1 - 0.6 * this.ads) * 0.006;
     this.facing += Math.sin(this.elapsed * 1.3) * sway * dt * 6;
     this.kick = Math.max(0, this.kick - dt * 60);
     const [vx0, vy0] = this.viewOrigin();
@@ -399,6 +513,18 @@ export class RaidScene extends Phaser.Scene {
     if (wasReloading !== g.reloading || rounds !== g.loaded.rounds) this.hudDirty = true;
     if (g.def.perShell && shellT > 0 && g.shellTimer > shellT) sfxReload('shell');
 
+    // --- meds in progress
+    if (this.using) {
+      if (running) this.cancelMed('Stopped treatment');
+      else {
+        this.using.t += dt; this.hudDirty = true;
+        if (this.using.t >= MED[this.using.id].time) {
+          const id = this.using.id; this.using = null; this.meds[id]--; sfxMed('done');
+          const msg = applyMed(b, id); if (msg) this.say(msg); this.refreshBody();
+        }
+      }
+    }
+
     // --- camera: true scale; slides toward the aim, much further when aiming down sights
     const dCur = Math.min(Math.hypot(p.worldX / PPM - this.x, p.worldY / PPM - this.y), 6 + 6 * this.ads);
     const look = 0.35 + 0.35 * this.ads;
@@ -412,37 +538,51 @@ export class RaidScene extends Phaser.Scene {
     if (doorsMoved) this.rebuildSolids();
     this.drawDoors();
 
-    // --- roof / awning fade, location callouts
-    this.roof.setAlpha(Phaser.Math.Linear(this.roof.alpha, inRect(this.x, this.y, L.roof.inside) ? 0 : 1, Math.min(1, dt * 5)));
-    this.awning.setAlpha(Phaser.Math.Linear(this.awning.alpha, inRect(this.x, this.y, L.awning.under) ? 0.2 : 1, Math.min(1, dt * 5)));
-    const zone = L.zones.find((z) => inRect(this.x, this.y, z.rect)); if (zone) this.hud.location(zone.name, zone.area);
+    // --- roofs / awnings / tree crowns fade, location callouts
+    const roofIn = this.roofs.findIndex((r) => inRect(this.x, this.y, r.inside));
+    this.roofs.forEach((r, i) => r.img.setAlpha(Phaser.Math.Linear(r.img.alpha, i === roofIn ? 0 : 1, Math.min(1, dt * 5))));
+    for (const a of this.awnings) a.img.setAlpha(Phaser.Math.Linear(a.img.alpha, inRect(this.x, this.y, a.under) ? 0.2 : 1, Math.min(1, dt * 5)));
+    for (const c of this.canopies) { const d = Math.hypot(this.x - c.x, this.y - c.y); c.img.setAlpha(Phaser.Math.Linear(c.img.alpha, d < c.r ? 0.28 : 0.95, Math.min(1, dt * 4))); }
+    const zone = L.zones.find((z) => z.name && inRect(this.x, this.y, z.rect)) ?? L.zones.find((z) => inRect(this.x, this.y, z.rect));
+    if (zone) this.hud.location(zone.name, zone.area);
 
-    // --- what you can see: a soft cone like the concept boards; outside it depends on light and weather
+    // --- grenades and smoke
+    for (const n of this.nades) {
+      const bounced = n.bounced, live = stepNade(n, this.near(n.x, n.y, 3), dt);
+      if (n.bounced > bounced && n.z < 0.2 && n.fuse > 0.2) sfxClunk(Math.hypot(n.x - this.x, n.y - this.y), Phaser.Math.Clamp((n.x - this.x) / 15, -1, 1));
+      if (live) this.explode(n);
+    }
+    this.nades = this.nades.filter((n) => n.fuse > 0);
+    for (const s of this.smokes) s.age += dt;
+    this.smokes = this.smokes.filter((s) => s.age < NADE.smoke.life);
+
+    // --- what you can see (a soft cone like the concept boards; outside it depends on light and weather)
     this.drawLight(vx0, vy0);
 
     // --- enemies
-    for (const e of this.enemies) this.updateEnemy(e, dt, vx0, vy0);
+    this.updateFoes(dt, vx0, vy0);
     if (this.over) return;
 
-    // --- injuries: bleeding, heartbeat, blood at the edges
-    if (this.bleeds.length) {
-      for (const b of this.bleeds) this.damage(b.zone, b.rate * dt);
-      if (this.rand() < dt * 1.5) this.decals.fillStyle(0x5a120e, 0.7).fillCircle((this.x + (this.rand() - 0.5) * 0.3) * PPM, (this.y + (this.rand() - 0.5) * 0.3) * PPM, 2 + this.rand() * 5);
-      if (Math.floor(this.elapsed * 2) !== Math.floor((this.elapsed - dt) * 2)) this.refreshBody();
-      if (this.hp.head <= 0 || this.hp.thorax <= 0) return this.end('kia', 'bled out');
-    }
+    // --- injuries: bleeding, pain, heartbeat, blood at the edges
+    tickBody(b, dt);
+    if (b.bleeds.length && this.rand() < dt * (b.bleeds.some((x) => x.heavy) ? 4 : 1.5))
+      this.decals.fillStyle(0x5a120e, 0.7).fillCircle((this.x + (this.rand() - 0.5) * 0.3) * PPM, (this.y + (this.rand() - 0.5) * 0.3) * PPM, 2 + this.rand() * 5);
+    if (Math.floor(this.elapsed * 2) !== Math.floor((this.elapsed - dt) * 2)) this.refreshBody();
+    if (b.dead) return this.end('kia', b.bleeds.length ? 'bled out' : this.killedBy);
     const hurt = this.hurtLevel(); this.hitFlash = Math.max(0, this.hitFlash - dt * 1.2);
     this.beatT -= dt; let beat = false;
     if (hurt > 0.35 && this.beatT <= 0) { this.beatT = 1.25 - hurt * 0.55; sfxHeartbeat(Math.min(1, hurt)); beat = true; }
     this.blood.update(hurt * 0.85, this.hitFlash, dt, beat);
+    this.blind = Math.max(0, this.blind - dt); this.flashed.style.opacity = String(Math.min(1, this.blind / 2.5));
 
-    // --- extraction
-    if (inRect(this.x, this.y, EXTRACT)) {
-      this.extractT += dt; this.hud.objective(true, 'EXTRACT · EAST ROAD', (8 - this.extractT).toFixed(1), this.extractT / 8);
+    // --- extraction: nearest exit is shown; stand in it for 8 s
+    const ex = L.extracts.map((e) => ({ e, d: Math.hypot(Math.max(e.r[0] - this.x, 0, this.x - e.r[2]), Math.max(e.r[1] - this.y, 0, this.y - e.r[3])) })).sort((a, c) => a.d - c.d)[0];
+    if (ex.d === 0) {
+      this.extractT += dt; this.hud.objective(true, ex.e.name, (8 - this.extractT).toFixed(1), this.extractT / 8);
       if (this.extractT >= 8) return this.end('extracted');
-    } else { this.extractT = 0; this.hud.objective(this.x > 24, 'EXTRACT · EAST ROAD', `${Math.max(0, Math.round(EXTRACT[0] - this.x))} m`, 0); }
+    } else { this.extractT = 0; this.hud.objective(ex.d < 30, ex.e.name, `${Math.round(ex.d)} m`, 0); }
 
-    // --- effects + crosshair (on the edge of the real shot cone at the cursor's distance)
+    // --- effects + crosshair (the ADS lines close in as you steady)
     this.drawEffects(dt, vx0, vy0);
     const sc = this.spreadCtx(), now = g.spread(sc), best = g.spread({ ...sc, ads: 1, speed: 0, running: false }) - g.bloom * 0.55;
     this.xh.set(p.x, p.y, (now - best) / Math.max(0.15, best * 2.5), this.ads > 0.6);
@@ -450,19 +590,21 @@ export class RaidScene extends Phaser.Scene {
     if (this.noteT > 0) { this.noteT -= dt; if (this.noteT <= 0) { this.note = ''; this.hudDirty = true; } }
     if (this.hudDirty) {
       this.hudDirty = false;
-      const gd = g.def, note = g.reloading ? (gd.perShell ? 'Loading shells…' : 'Reloading…') : this.swapT > 0 ? 'Switching…' : this.note;
+      const gd = g.def, note = this.using ? `${MED[this.using.id].name}…` : g.reloading ? (gd.perShell ? 'Loading shells…' : 'Reloading…') : this.swapT > 0 ? 'Switching…' : this.note;
       const mags = gd.perShell ? [{ f: g.loaded.rounds / gd.mag, est: false }] : [{ f: g.loaded.rounds / gd.mag, est: g.loaded.est }, ...g.mags.map((m) => ({ f: m.rounds / gd.mag, est: m.est }))];
       this.hud.weapon(gd.id, gd.name, gd.modes, g.mode, mags, 0, note, gd.perShell ? g.spareShells : undefined);
+      this.hud.meds(MEDS.map((m) => ({ key: m.key, name: m.name, n: this.meds[m.id] })), this.using ? { key: MED[this.using.id].key, k: this.using.t / MED[this.using.id].time } : null);
+      this.hud.nades((['frag', 'smoke', 'flash'] as NadeKind[]).map((q) => ({ name: NADE[q].name.toUpperCase(), n: this.nadeInv[q], sel: q === this.nadeSel })));
     }
     this.hud.heading(this.facing / D2R + 90);
-    this.dbg.set({ fps: Math.round(this.game.loop.actualFps), pos: `${this.x.toFixed(1)}, ${this.y.toFixed(1)} m`, speed: `${speed.toFixed(2)} m/s`, stance: this.stance,
-      ads: this.ads.toFixed(2), spread: `${g.spread(this.spreadCtx()).toFixed(2)}°`, light: this.light, enemies: this.enemies.map((e) => `${e.alive ? 'alive' : 'dead'} seen=${e.seen.toFixed(2)} vis=${e.vis.toFixed(1)}`).join(' | ') });
+    if (this.dbg.on) this.dbg.set({ fps: Math.round(this.game.loop.actualFps), pos: `${this.x.toFixed(1)}, ${this.y.toFixed(1)} m`, speed: `${speed.toFixed(2)} m/s`, stance: this.stance,
+      spread: `${g.spread(sc).toFixed(2)}°`, light: this.cond.label, enemies: this.foes.map((f) => `${f.a.id} ${f.a.alive ? f.a.state : 'dead'} aware=${f.a.aware.toFixed(2)}`).join(' | ') });
     this.drawDebug();
   }
 
-  private collide(nx: number, ny: number): [number, number] {
-    const r = this.stance === 'prone' ? 0.3 : 0.24;
+  private collide(nx: number, ny: number, r: number): [number, number] {
     for (const [x0, y0, x1, y1] of this.moveSolids) {
+      if (nx < x0 - r || nx > x1 + r || ny < y0 - r || ny > y1 + r) continue;
       const cx = Phaser.Math.Clamp(nx, x0, x1), cy = Phaser.Math.Clamp(ny, y0, y1), dx = nx - cx, dy = ny - cy, d = Math.hypot(dx, dy);
       if (d < r) {
         if (d > 1e-4) { nx = cx + (dx / d) * r; ny = cy + (dy / d) * r; }
@@ -472,34 +614,89 @@ export class RaidScene extends Phaser.Scene {
     return [Phaser.Math.Clamp(nx, r, this.L.w - r), Phaser.Math.Clamp(ny, r, this.L.h - r)];
   }
 
-  private updateEnemy(e: Enemy, dt: number, vx0: number, vy0: number) {
-    const visible = pointInPoly(e.x, e.y, this.poly) || pointInPoly(e.x, e.y, this.circ);
-    e.vis += ((visible ? 1 : 0) - e.vis) * Math.min(1, dt * 10);
-    e.s.setAlpha(e.vis).setPosition(e.x * PPM, e.y * PPM).setRotation(e.facing - FWD.stand);
-    if (!e.alive) return;
-    const dx = vx0 - e.x, dy = vy0 - e.y, dist = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
-    const los = dist < 45 && clearSight(this.solids, e.x, e.y, vx0, vy0);
-    // Flashlight, Ready or Not style: an enemy caught in the beam spots you quicker, and one facing you sees the
-    // light from further off. You also see them first in the beam, so it cuts both ways.
-    const lit = this.torch && this.cond.torch > 0, inBeam = lit && Math.abs(wrapAngle(Math.atan2(e.y - this.y, e.x - this.x) - this.facing)) < 20 * D2R && dist < 30;
-    const seesLight = lit && Math.abs(wrapAngle(ang - e.facing)) < 1.0;
-    const spot = inBeam ? 1.6 : seesLight ? Math.max(this.cond.enemySpot, 0.9) : this.cond.enemySpot;
-    const inView = Math.abs(wrapAngle(ang - e.facing)) < 1.25 || dist < 3;
-    const exposure = (this.stance === 'prone' ? 0.35 : this.stance === 'crouch' ? 0.65 : 1) * (Math.hypot(this.vx, this.vy) > 0.3 ? 1.3 : 0.8) * spot;
-    if (los && (inView || e.seen > 0.2)) e.seen = Math.min(2, e.seen + dt * exposure * (dist < 8 ? 2.2 : dist < 20 ? 1.2 : 0.6));
-    else e.seen = Math.max(0, e.seen - dt * 0.35);
-    if (e.heard > 0) { e.heard -= dt * 0.3; e.facing += Phaser.Math.Clamp(wrapAngle(ang - e.facing), -dt * 2, dt * 2); }
-    if (e.seen > 0.3 && los) e.facing += Phaser.Math.Clamp(wrapAngle(ang - e.facing), -dt * 2.6, dt * 2.6);
-    e.cool -= dt;
-    if (e.seen >= 1 && los && e.cool <= 0 && Math.abs(wrapAngle(ang - e.facing)) < 0.2) {
-      e.cool = 0.9 + this.rand() * 1.0; this.startCombat();
-      sfxGun({ power: 1.15, suppressed: false, distance: dist, pan: Phaser.Math.Clamp((e.x - this.x) / 12, -1, 1) });
-      const err = (this.rand() - 0.5) * (0.05 + dist * 0.004 + (Math.hypot(this.vx, this.vy) > 0.5 ? 0.05 : 0)), a = e.facing + err;
-      const tr = traceShot(this.solids, [{ id: 'player', x: vx0, y: vy0, r: this.stance === 'prone' ? 0.3 : 0.25, lowCover: this.stance !== 'stand' }], e.x + Math.cos(a) * 0.7, e.y + Math.sin(a) * 0.7, a, 80, 0.72);
-      this.tracers.push({ x0: e.x + Math.cos(a) * 0.7, y0: e.y + Math.sin(a) * 0.7, x1: e.x + Math.cos(a) * tr.end, y1: e.y + Math.sin(a) * tr.end, t: 0.06, c: 0xffb070 });
-      for (const ev of tr.events) this.impact(ev.x, ev.y, ev.m, ev.through, a, ev.id);
-      if (tr.hit) this.takeHit(44 * tr.hit.energy, 'Coalition rifleman · SV-47');
+  // ------------------------------------------------------------------ enemies
+  private updateFoes(dt: number, vx0: number, vy0: number) {
+    const w = this.aiWorld(), moving = Math.hypot(this.vx, this.vy) > 0.3;
+    for (const sq of this.squads) {
+      const mates = this.foes.filter((f) => f.a.squad === sq.id).map((f) => f.a);
+      for (const f of this.foes.filter((q) => q.a.squad === sq.id)) {
+        const a = f.a;
+        // you can see them if they're in your view (drawn above roofs if they're inside a building you're looking into)
+        const visible = pointInPoly(a.x, a.y, this.poly) || pointInPoly(a.x, a.y, this.circ);
+        f.vis += ((visible ? 1 : 0) - f.vis) * Math.min(1, dt * 10);
+        const inB = this.roofs.findIndex((r) => inRect(a.x, a.y, r.inside));
+        f.s.setAlpha(f.vis).setDepth(inB >= 0 && visible && !inRect(this.x, this.y, this.roofs[inB].inside) ? 21 : 10);
+        if (!a.alive) { f.s.setPosition(a.x * PPM, a.y * PPM); continue; }
+        f.blind = Math.max(0, f.blind - dt);
+        // what they sense
+        const dx = vx0 - a.x, dy = vy0 - a.y, dist = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
+        let sees = false, gain = 0;
+        if (dist < 70 && f.blind <= 0) {
+          const inView = Math.abs(wrapAngle(ang - a.facing)) < (a.state === 'combat' ? 1.6 : 1.15) || dist < 2.5;
+          if (inView && clearSight(this.nearSight((a.x + vx0) / 2, (a.y + vy0) / 2, dist / 2 + 1), a.x, a.y, vx0, vy0) && !smokeBlocks(this.smokes, [a.x, a.y], [vx0, vy0])) {
+            const lit = this.torch && this.cond.torch > 0, inBeam = lit && Math.abs(wrapAngle(Math.atan2(a.y - this.y, a.x - this.x) - this.facing)) < 20 * D2R && dist < 30;
+            const seesLight = lit && Math.abs(wrapAngle(ang - a.facing)) < 1.0;
+            const spot = inBeam ? 1.6 : seesLight ? Math.max(this.cond.enemySpot, 0.9) : this.cond.enemySpot;
+            const stanceK = this.stance === 'prone' ? 0.35 : this.stance === 'crouch' ? 0.65 : 1;
+            const distK = dist < 6 ? 2.6 : dist < 15 ? 1.5 : dist < 30 ? 0.8 : 0.35;
+            const range = Math.max(this.cond.range, inBeam || seesLight ? 40 : 0, this.light === 'night' ? 10 : 0);
+            if (dist < range * 1.1) { sees = true; gain = stanceK * (moving ? 1.3 : 0.75) * spot * distK * (this.shots && this.elapsed - this.lastShotT() < 0.5 ? 1.8 : 1); }
+          }
+        }
+        const it = think(a, sq, mates, { sees, px: vx0, py: vy0, gain }, w, dt);
+        if (f.blind > 0) { it.fire = false; it.move = null; }
+        // flee a live frag nearby
+        // they only react once it's landed nearby and they've noticed it (not everyone does in time)
+        const frag = this.nades.find((n) => n.kind === 'frag' && n.by !== a.id && n.z < 0.3 && n.bounced > 0 && Math.hypot(n.x - a.x, n.y - a.y) < 6
+          && n.fuse < NADE.frag.fuse - 1.2 && ((n.id * 7 + a.id.charCodeAt(1)) % 10) < 6);
+        if (frag) { const fa = Math.atan2(a.y - frag.y, a.x - frag.x); const g = this.nav.nearest(a.x + Math.cos(fa) * 7, a.y + Math.sin(fa) * 7, 4); if (g) { it.move = g; it.speed = 4; it.fire = false; } }
+        // turn and move
+        if (it.face !== null) a.facing += Phaser.Math.Clamp(wrapAngle(it.face - a.facing), -dt * 4.2, dt * 4.2);
+        a.stance = it.stance;
+        if (it.move) {
+          const mdx = it.move[0] - a.x, mdy = it.move[1] - a.y, md = Math.hypot(mdx, mdy);
+          if (md > 0.05) {
+            const sp = it.speed * (a.stance === 'crouch' ? 0.6 : 1), step = Math.min(md, sp * dt);
+            if (it.face === null) a.facing += Phaser.Math.Clamp(wrapAngle(Math.atan2(mdy, mdx) - a.facing), -dt * 5, dt * 5);
+            const px = a.x, py = a.y;
+            [a.x, a.y] = this.collide(a.x + mdx / md * step, a.y + mdy / md * step, 0.24);
+            const mv = Math.hypot(a.x - px, a.y - py); f.stepAcc += mv;
+            if (f.stepAcc > (sp > 3 ? 1.35 : 0.8)) {
+              f.stepAcc = 0; const dP = Math.hypot(a.x - this.x, a.y - this.y);
+              if (dP < (sp > 3 ? 28 : 16) * (this.cond.rain ? 0.6 : 1)) sfxStep(this.L.surfaces.find((s) => inRect(a.x, a.y, s.r))?.s ?? 'concrete', sp > 3, dP, Phaser.Math.Clamp((a.x - this.x) / 12, -1, 1));
+            }
+            // open doors in the way
+            for (const d of this.doors) {
+              const [mx, my] = this.doorMid(d);
+              if (Math.hypot(a.x - mx, a.y - my) < 1.1 && Math.abs(wrapAngle(d.target - d.closed)) < 0.1) { d.target = d.open; sfxDoor(true); }
+            }
+          }
+        }
+        f.s.setPosition(a.x * PPM, a.y * PPM).setRotation(a.facing - FWD.stand).setScale(a.stance === 'crouch' ? 0.92 : 1);
+        if (it.fire) this.foeFire(f, vx0, vy0, dist);
+        if (it.throwAt) {
+          const n = throwNade('frag', a.x, a.y, it.throwAt[0] + (this.rand() - 0.5) * 3, it.throwAt[1] + (this.rand() - 0.5) * 3, a.id);
+          this.nades.push(n); sfxToss(dist, Phaser.Math.Clamp((a.x - this.x) / 12, -1, 1));
+        }
+        if (a.state === 'combat') this.startCombat();
+      }
     }
+  }
+  private lastShotT() { return this.lastShot; }
+  private lastShot = -9;
+  private foeFire(f: Foe, vx0: number, vy0: number, dist: number) {
+    const a = f.a, moving = Math.hypot(this.vx, this.vy) > 0.5;
+    const pan = Phaser.Math.Clamp((a.x - this.x) / 12, -1, 1);
+    sfxGun({ power: 1.15, suppressed: false, distance: dist, pan });
+    // accuracy: worse at range, against a moving target, in the dark, and while they're moving
+    const dark = this.light === 'night' ? 0.03 : this.light === 'dusk' ? 0.012 : 0;
+    const err = (this.rand() - 0.5) * 2 * (0.012 + dist * 0.0018 + (moving ? 0.035 : 0) + dark + (a.path.length ? 0.03 : 0));
+    const ang = a.facing + err, mx = a.x + Math.cos(ang) * 0.7, my = a.y + Math.sin(ang) * 0.7;
+    const tr = traceShot(this.near((mx + vx0) / 2, (my + vy0) / 2, dist / 2 + 2), [{ id: 'player', x: vx0, y: vy0, r: this.stance === 'prone' ? 0.3 : 0.25, lowCover: this.stance !== 'stand' }], mx, my, ang, 80, 0.72);
+    this.tracers.push({ x0: mx, y0: my, x1: mx + Math.cos(ang) * tr.end, y1: my + Math.sin(ang) * tr.end, t: 0.06, c: 0xffb070 });
+    for (const ev of tr.events) this.impact(ev.x, ev.y, ev.m, ev.through, ang, ev.id);
+    if (tr.hit) this.takeHit(44 * tr.hit.energy, 'Coalition rifleman · SV-47');
+    else if (Math.abs(-(vx0 - mx) * Math.sin(ang) + (vy0 - my) * Math.cos(ang)) < 1.2) { this.hitFlash = Math.min(0.5, this.hitFlash + 0.08); this.cameras.main.shake(60, 0.002 * settings.shake); }   // close miss: suppression
   }
 
   // ------------------------------------------------------------------ drawing
@@ -508,29 +705,29 @@ export class RaidScene extends Phaser.Scene {
     for (const d of this.doors) {
       const ex = d.hx + Math.cos(d.ang) * d.len, ey = d.hy + Math.sin(d.ang) * d.len;
       g.lineStyle(9, 0x241c16, 1).lineBetween(d.hx * PPM, d.hy * PPM, ex * PPM, ey * PPM);
-      g.lineStyle(5, d.id === 'front' ? 0x6a8a96 : 0x7a5a3c, 1).lineBetween(d.hx * PPM, d.hy * PPM, ex * PPM, ey * PPM);
+      g.lineStyle(5, d.id.includes('front') ? 0x6a8a96 : 0x7a5a3c, 1).lineBetween(d.hx * PPM, d.hy * PPM, ex * PPM, ey * PPM);
       g.fillStyle(0x3a3a3a, 1).fillCircle(d.hx * PPM, d.hy * PPM, 5);
     }
   }
   private drawLight(vx0: number, vy0: number) {
     const c = this.cond, half = (this.ads > 0.5 ? 38 : 55) * D2R, soft = 14 * D2R, torch = this.torch && c.torch > 0;
-    const beamRange = this.light === 'night' ? 24 : 16, beamHalf = 20 * D2R;
-    // what you can actually see (used for showing enemies): the cone, plus the beam's reach at night
-    const range = (a: number) => (torch && Math.abs(wrapAngle(a - this.facing)) < beamHalf ? Math.max(c.range, beamRange) : c.range);
-    this.poly = visibility(this.solids, vx0, vy0, this.facing, half, range, 150);
-    this.circ = circleVisibility(this.solids, vx0, vy0, 1.5, 40);
-    // the light map: soft edges (extra rays outside the cone that fade out), far end fading with distance
+    const beamRange = this.light === 'night' ? 24 : 16, beamHalf = 20 * D2R, reach = Math.max(c.range, beamRange) + 2;
+    const sol = this.nearSight(vx0, vy0, reach), sm = this.smokes.length > 0;
+    const smoke = (a: number, r: number) => (sm ? Math.min(r, smokeRange(this.smokes, vx0, vy0, a)) : r);
+    const range = (a: number) => smoke(a, torch && Math.abs(wrapAngle(a - this.facing)) < beamHalf ? Math.max(c.range, beamRange) : c.range);
+    this.poly = visibility(sol, vx0, vy0, this.facing, half, range, 150);
+    this.circ = circleVisibility(sol, vx0, vy0, 1.5, 40);
     const L = this.lit; L.begin();
-    const wide = visibility(this.solids, vx0, vy0, this.facing, half + soft, () => c.range, 170).slice(1);
+    const wide = visibility(sol, vx0, vy0, this.facing, half + soft, (a) => smoke(a, c.range), 170).slice(1);
     L.cone(vx0, vy0, wide, Math.round(170 * soft / (2 * (half + soft))) + 2, c.range);
-    L.pool(vx0, vy0, circleVisibility(this.solids, vx0, vy0, 2.2, 40), this.light === 'night' ? 0x101418 : 0x2a2a2a);
-    if (torch) L.beam(vx0, vy0, visibility(this.solids, vx0, vy0, this.facing, beamHalf, () => beamRange, 60).slice(1), beamRange, this.light === 'night' ? 1 : 0.6);
-    if (this.flash > 0) L.pool(vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, circleVisibility(this.solids, vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, 4, 32), this.gun.def.suppressed ? 0x302a20 : 0x806a48);
+    L.pool(vx0, vy0, circleVisibility(sol, vx0, vy0, 2.2, 40), this.light === 'night' ? 0x101418 : 0x2a2a2a);
+    if (torch) L.beam(vx0, vy0, visibility(sol, vx0, vy0, this.facing, beamHalf, (a) => smoke(a, beamRange), 60).slice(1), beamRange, this.light === 'night' ? 1 : 0.6);
+    if (this.flash > 0) L.pool(vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, circleVisibility(sol, vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, 4, 32), this.gun.def.suppressed ? 0x302a20 : 0x806a48);
     L.end();
   }
   private drawEffects(dt: number, vx0: number, vy0: number) {
     const g = this.fxg; g.clear();
-    this.lit.rain(g, dt, this.L.roof.inside);
+    this.lit.rain(g, dt, this.roofs.map((r) => r.inside));
     this.tracers = this.tracers.filter((t) => (t.t -= dt) > 0);
     for (const t of this.tracers) g.lineStyle(2, t.c, Math.min(1, t.t * 20)).lineBetween(t.x0 * PPM, t.y0 * PPM, t.x1 * PPM, t.y1 * PPM);
     this.particles = this.particles.filter((q) => (q.life -= dt) > 0);
@@ -541,15 +738,35 @@ export class RaidScene extends Phaser.Scene {
       g.fillStyle(0xfff2c0, 0.9).fillCircle(mx, my, 10 * big);
       g.fillStyle(0xffb050, 0.6).fillTriangle(mx, my, mx + Math.cos(this.facing - 0.25) * 34 * big, my + Math.sin(this.facing - 0.25) * 34 * big, mx + Math.cos(this.facing + 0.25) * 34 * big, my + Math.sin(this.facing + 0.25) * 34 * big);
     }
-    for (const pl of this.plates) if (pl.hit > 0) { pl.hit -= dt; g.fillStyle(0xffffff, pl.hit * 3).fillCircle(pl.x * PPM, pl.y * PPM, 0.22 * PPM); }
-    const nearDoor = this.doors.some((d) => Math.hypot(this.x - (d.hx + Math.cos(d.closed) * d.len / 2), this.y - (d.hy + Math.sin(d.closed) * d.len / 2)) < 1.4);
-    const nearRack = Math.hypot(this.x - RACK.x, this.y - RACK.y) < 1.6;
+    // grenades in flight (drawn higher = bigger) and the throw preview
+    for (const n of this.nades) { const s = 5 + n.z * 2.5; g.fillStyle(0x000000, 0.35).fillCircle(n.x * PPM + 4, n.y * PPM + 4, 5); g.fillStyle(n.kind === 'frag' ? 0x3a4a30 : n.kind === 'smoke' ? 0x8a8a84 : 0x2a2a2a, 1).fillCircle(n.x * PPM, n.y * PPM - n.z * 18, s); }
+    if (this.gHeld >= 0) {
+      const p = this.input.activePointer, under = this.elapsed - this.gHeld < 0.25;
+      const ang = Math.atan2(p.worldY / PPM - vy0, p.worldX / PPM - vx0), d = Math.min(Math.hypot(p.worldX / PPM - vx0, p.worldY / PPM - vy0), under ? 7 : 26);
+      for (let i = 1; i <= 14; i++) { const t = i / 14, hgt = Math.sin(t * Math.PI) * d * 0.18; g.fillStyle(0xECEAE4, 0.5).fillCircle((vx0 + Math.cos(ang) * d * t) * PPM, (vy0 + Math.sin(ang) * d * t) * PPM - hgt * PPM * 0.4, 4); }
+      g.lineStyle(2, 0xE8772E, 0.8).strokeCircle((vx0 + Math.cos(ang) * d) * PPM, (vy0 + Math.sin(ang) * d) * PPM, 0.6 * PPM);
+    }
+    // smoke clouds: soft puffs that drift a little
+    const sg = this.smokeG; sg.clear();
+    for (const s of this.smokes) {
+      const r = smokeRadius(s); if (r < 0.1) continue;
+      for (let i = 0; i < 18; i++) {
+        const a = i * 2.4 + s.age * 0.05 * (i % 2 ? 1 : -1), rr = r * (0.2 + 0.6 * ((i * 37) % 10) / 10);
+        sg.fillStyle(0xb4b6b2, 0.3).fillCircle((s.x + Math.cos(a) * rr * 0.8 + s.age * 0.04) * PPM, (s.y + Math.sin(a) * rr * 0.8) * PPM, r * (0.45 + 0.1 * (i % 3)) * PPM);
+      }
+    }
+    const nearDoor = this.doors.some((d) => { const [mx, my] = this.doorMid(d); return Math.hypot(this.x - mx, this.y - my) < 1.4; });
+    const nearRack = Math.hypot(this.x - this.L.rack[0], this.y - this.L.rack[1]) < 1.6;
     if ((nearDoor || nearRack) && !this.note) this.say(nearRack ? 'F · Swap rifle at the rack' : 'F · Door');
   }
   private drawDebug() {
     const g = this.dbgG; g.clear(); if (!this.dbg.on) return;
     const col: Record<string, number> = { brick: 0xff5050, wood: 0xffb050, door: 0xffd050, glass: 0x50d0ff, car: 0xc050ff, low: 0x50ff80 };
-    for (const s of this.solids) g.lineStyle(2, col[s.m] ?? 0xffffff, 0.9).strokeRect(s.r[0] * PPM, s.r[1] * PPM, (s.r[2] - s.r[0]) * PPM, (s.r[3] - s.r[1]) * PPM);
-    for (const e of this.enemies) g.lineStyle(2, 0xff3030, 0.8).strokeCircle(e.x * PPM, e.y * PPM, 0.28 * PPM);
+    for (const s of this.near(this.x, this.y, 25)) g.lineStyle(2, col[s.m] ?? 0xffffff, 0.9).strokeRect(s.r[0] * PPM, s.r[1] * PPM, (s.r[2] - s.r[0]) * PPM, (s.r[3] - s.r[1]) * PPM);
+    for (const f of this.foes) {
+      g.lineStyle(2, f.a.alive ? 0xff3030 : 0x666666, 0.8).strokeCircle(f.a.x * PPM, f.a.y * PPM, 0.28 * PPM);
+      if (f.a.path.length) { g.lineStyle(2, 0xffd050, 0.6).beginPath(); g.moveTo(f.a.x * PPM, f.a.y * PPM); for (const q of f.a.path) g.lineTo(q[0] * PPM, q[1] * PPM); g.strokePath(); }
+      if (f.a.cover) g.fillStyle(0x50ff80, 0.8).fillCircle(f.a.cover[0] * PPM, f.a.cover[1] * PPM, 8);
+    }
   }
 }
