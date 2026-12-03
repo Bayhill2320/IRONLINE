@@ -40,7 +40,7 @@ interface Level {
 }
 export interface RaidResult { outcome: 'extracted' | 'kia' | 'mia' | 'quit'; place: string; time: number; shots: number; hits: number; kills: number; killedBy?: string; }
 interface Door { id: string; hx: number; hy: number; len: number; closed: number; open: number; ang: number; target: number; }
-interface Foe { a: Agent; s: Rig; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number; contact?: number; flinch: number; throwT: number; px: number; py: number; vx: number; vy: number; dead: boolean }
+interface Foe { a: Agent; s: Rig; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number; contact?: number; supp: number; flinch: number; throwT: number; px: number; py: number; vx: number; vy: number; dead: boolean }
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; c: number; size: number; }
 
 export class RaidScene extends Phaser.Scene {
@@ -134,7 +134,7 @@ export class RaidScene extends Phaser.Scene {
       sq.members.forEach(([x, y, f], i) => {
         const roles: Role[] = ['point', 'flank', 'cover'];
         const a = armAgent(makeAgent(`${sq.id}${i}`, sq.id, roles[i % 3], x, y, f), i);
-        this.foes.push({ a, s: new Rig(this, 'co_legs', 'co_up', 'co_prone', 10).setAlpha(0), vis: 0, stepAcc: 0, blind: 0, inside: -1, ox: x, oy: y, flinch: 0, throwT: 9, px: x, py: y, vx: 0, vy: 0, dead: false });
+        this.foes.push({ a, s: new Rig(this, 'co_legs', 'co_up', 'co_prone', 10).setAlpha(0), vis: 0, stepAcc: 0, blind: 0, inside: -1, ox: x, oy: y, supp: 0, flinch: 0, throwT: 9, px: x, py: y, vx: 0, vy: 0, dead: false });
       });
     }
     [this.x, this.y] = L.player;
@@ -368,7 +368,7 @@ export class RaidScene extends Phaser.Scene {
       // near misses rattle them
       for (const f of this.foes) if (f.a.alive && f.a.id !== tr.hit?.target.id) {
         const t = (f.a.x - mx) * Math.cos(a) + (f.a.y - my) * Math.sin(a);
-        if (t > 0 && t < tr.end && Math.abs(-(f.a.x - mx) * Math.sin(a) + (f.a.y - my) * Math.cos(a)) < 1.5) hear(f.a, this.squadOf(f.a), mx, my, 'shot', this.aiWorld());
+        if (t > 0 && t < tr.end && Math.abs(-(f.a.x - mx) * Math.sin(a) + (f.a.y - my) * Math.cos(a)) < 1.5) { hear(f.a, this.squadOf(f.a), mx, my, 'shot', this.aiWorld()); f.supp = 1.8; f.a.cool = Math.max(f.a.cool, 0.4); }
       }
     }
     // brass (or a red shell after the pump) flies out to the right and lands
@@ -441,7 +441,7 @@ export class RaidScene extends Phaser.Scene {
     sfxFlesh(); this.cancelMed('Treatment interrupted'); this.hm.interrupt(); this.flinchT = 0.2; this.roll -= 0.12;
     if (!blast && zone === 'thorax' && this.rand() < 0.72) { damage(this.body, 'thorax', 4, this.rand, { bleed: 0 }); this.say('Plate took it'); }   // class 4 plate
     else damage(this.body, zone, dmg, this.rand, { bleed: blast ? 0.8 : 0.65 });
-    this.killedBy = by; this.refreshBody();
+    this.killedBy = by; this.refreshBody(); this.hud.blood(this.body.blood);
     if (this.body.dead) this.end('kia', by);
   }
   private refreshBody() {
@@ -456,7 +456,7 @@ export class RaidScene extends Phaser.Scene {
   }
   private hurtLevel() {
     const b = this.body, tot = ZONES.reduce((s, k) => s + b.hp[k] / ZONE_HP[k], 0) / 7;
-    return Math.min(1, (1 - tot) * 1.5 + b.bleeds.reduce((s, x) => s + (x.heavy ? 0.25 : 0.08), 0) + felt(b) * 0.3);
+    return Math.min(1, (1 - tot) * 1.2 + b.bleeds.reduce((s, x) => s + (x.heavy ? 0.2 : 0.06), 0) + felt(b) * 0.25 + Math.max(0, 60 - b.blood) / 60 * 0.6);
   }
 
   private end(outcome: RaidResult['outcome'], killedBy?: string) {
@@ -495,7 +495,7 @@ export class RaidScene extends Phaser.Scene {
     const maxV = base * this.gun.def.speed * (1 - 0.45 * this.ads) * (legs ? 0.8 : 1) * (1 - 0.12 * pain) * (this.stanceT > 0 ? 0.3 : 1) * (this.using || menu ? 0.5 : 1);
     const accel = il ? (running ? 4.5 : 6) : 9;
     this.vx += (ix * maxV - this.vx) * Math.min(1, dt * accel); this.vy += (iy * maxV - this.vy) * Math.min(1, dt * accel);
-    this.stam = Phaser.Math.Clamp(this.stam + (running ? -0.11 : 0.07 * (1 - pain * 0.5)) * dt, 0, 1); this.hud.stamina(this.stam);
+    this.stam = Phaser.Math.Clamp(this.stam + (running ? -0.11 : 0.07 * (1 - pain * 0.5) * (b.blood < 50 ? 0.6 : 1)) * dt, 0, 1); this.hud.stamina(this.stam);
     const ox = this.x, oy = this.y;
     [this.x, this.y] = this.collide(this.x + this.vx * dt, this.y + this.vy * dt, this.stance === 'prone' ? 0.3 : 0.24);
     const moved = Math.hypot(this.x - ox, this.y - oy), speed = moved / dt;
@@ -612,8 +612,8 @@ export class RaidScene extends Phaser.Scene {
     tickBody(b, dt);
     if (b.bleeds.length && this.rand() < dt * (b.bleeds.some((x) => x.heavy) ? 4 : 1.5))
       this.decals.fillStyle(0x5a120e, 0.7).fillCircle((this.x + (this.rand() - 0.5) * 0.3) * PPM, (this.y + (this.rand() - 0.5) * 0.3) * PPM, 2 + this.rand() * 5);
-    if (Math.floor(this.elapsed * 2) !== Math.floor((this.elapsed - dt) * 2)) this.refreshBody();
-    if (b.dead) return this.end('kia', b.bleeds.length ? 'bled out' : this.killedBy);
+    if (Math.floor(this.elapsed * 2) !== Math.floor((this.elapsed - dt) * 2)) { this.refreshBody(); this.hud.blood(b.blood); }
+    if (b.dead) return this.end('kia', b.blood <= 0 ? 'blood loss' : this.killedBy);
     const hurt = this.hurtLevel(); this.hitFlash = Math.max(0, this.hitFlash - dt * 1.2);
     this.beatT -= dt; let beat = false;
     if (hurt > 0.35 && this.beatT <= 0) { this.beatT = 1.25 - hurt * 0.55; sfxHeartbeat(Math.min(1, hurt)); beat = true; }
@@ -672,7 +672,7 @@ export class RaidScene extends Phaser.Scene {
         const inB = this.roofs.findIndex((r) => inRect(a.x, a.y, r.inside));
         f.s.setAlpha(f.vis).setDepth(inB >= 0 && visible && !inRect(this.x, this.y, this.roofs[inB].inside) ? 21 : 10);
         if (!a.alive) continue;
-        f.blind = Math.max(0, f.blind - dt);
+        f.blind = Math.max(0, f.blind - dt); f.supp -= dt;
         // what they sense
         const dx = vx0 - a.x, dy = vy0 - a.y, dist = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
         let sees = false, gain = 0;
@@ -687,7 +687,7 @@ export class RaidScene extends Phaser.Scene {
             const loud = this.elapsed - this.lastShot < 1.5 || this.elapsed - this.lastRun < 0.3 || inBeam || seesLight;
             const distK = dist < 6 ? 2.6 : dist < 14 ? 1.5 : dist < 22 ? 0.75 : dist < 32 ? (loud ? 0.45 : 0.12) : loud ? 0.25 : 0;
             const range = Math.max(this.cond.range, inBeam || seesLight ? 40 : 0, this.light === 'night' ? 10 : 0);
-            if (dist < range * 1.1 && distK > 0) { sees = true; gain = stanceK * (moving ? 1.3 : 0.75) * spot * distK * (this.elapsed - this.lastShot < 0.5 ? 1.8 : 1); }
+            if (dist < range * 1.1 && distK > 0) { sees = true; gain = 0.75 * stanceK * (moving ? 1.3 : 0.75) * spot * distK * (this.elapsed - this.lastShot < 0.5 ? 1.8 : 1); }
           }
         }
         const wasSeeing = a.aware >= 1 && this.elapsed - a.lastSeen < 2;
@@ -743,13 +743,14 @@ export class RaidScene extends Phaser.Scene {
     sfxGun({ power: 1.15, suppressed: false, distance: dist, pan });
     // accuracy: worse at range, against a moving target, in the dark, and while they're moving
     const dark = this.light === 'night' ? 0.03 : this.light === 'dusk' ? 0.012 : 0;
-    const settling = this.elapsed - a.lastSeen < 0 ? 0 : Math.max(0, 1.2 - (this.elapsed - (f.contact ?? this.elapsed))) * 0.03;   // first shots after contact are wilder
-    const err = (this.rand() - 0.5) * 2 * (0.014 + dist * 0.002 + (moving ? 0.035 : 0) + dark + (a.path.length ? 0.03 : 0) + settling);
+    const settling = Math.max(0, 1.5 - (this.elapsed - (f.contact ?? this.elapsed))) * 0.05;   // first shots after contact are wild
+    const supp = f.supp > 0 ? 0.06 : 0;                                                            // your near misses throw them off
+    const err = (this.rand() - 0.5) * 2 * (0.028 + dist * 0.0032 + (moving ? 0.06 : 0) + dark + (a.path.length ? 0.05 : 0) + settling + supp);
     const ang = a.facing + err, mx = a.x + Math.cos(ang) * 0.7, my = a.y + Math.sin(ang) * 0.7;
     const tr = traceShot(this.near((mx + vx0) / 2, (my + vy0) / 2, dist / 2 + 2), [{ id: 'player', x: vx0, y: vy0, r: this.stance === 'prone' ? 0.3 : 0.25, lowCover: this.stance !== 'stand' }], mx, my, ang, 80, 0.72);
     this.tracers.push({ x0: mx, y0: my, x1: mx + Math.cos(ang) * tr.end, y1: my + Math.sin(ang) * tr.end, t: 0.06, c: 0xffb070 });
     for (const ev of tr.events) this.impact(ev.x, ev.y, ev.m, ev.through, ang, ev.id);
-    if (tr.hit) this.takeHit(38 * tr.hit.energy, 'Coalition rifleman · SV-47');
+    if (tr.hit) this.takeHit(34 * tr.hit.energy, 'Coalition rifleman · SV-47');
     else if (Math.abs(-(vx0 - mx) * Math.sin(ang) + (vy0 - my) * Math.cos(ang)) < 1.2) { this.hitFlash = Math.min(0.5, this.hitFlash + 0.08); this.cameras.main.shake(60, 0.002 * settings.shake); }   // close miss: suppression
   }
 

@@ -122,9 +122,9 @@ export function think(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld,
 
   // --- perception: spotting builds while they can see you, fades when they can't
   if (s.sees) {
-    a.aware = Math.min(2, a.aware + s.gain * dt * (sq.alert ? 1.4 : 1));
+    a.aware = Math.min(2, a.aware + s.gain * dt * (sq.alert ? 1.2 : 1));
     if (a.aware >= 1) {
-      if (a.state !== 'combat' || w.time - a.lastSeen > 2) a.cool = Math.max(a.cool, 0.28 + w.rand() * 0.35);   // reaction time
+      if (a.state !== 'combat' || w.time - a.lastSeen > 2) a.cool = Math.max(a.cool, 0.6 + w.rand() * 0.5);   // reaction time
       a.state = 'combat'; a.lastSeen = w.time; a.lastKnown = { x: s.px, y: s.py, t: w.time };
       sq.alert = 1; radio(sq, a.lastKnown, w.time + 0.8);
     } else if (a.aware > 0.35 && a.state === 'patrol') { a.state = 'investigate'; a.investigate = [s.px, s.py]; a.investigateT = 0; }
@@ -229,7 +229,7 @@ function combat(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld, dt: n
     else if (a.mag <= 0) { a.reloadT = AI.reload; it.fire = false; }
     else {
       a.mag--; a.burst--;
-      if (a.burst <= 0) { a.burst = 2 + Math.floor(w.rand() * 3); a.cool = 0.55 + w.rand() * 0.7; } else a.cool = AI.burstGap;
+      if (a.burst <= 0) { a.burst = 2 + Math.floor(w.rand() * 2); a.cool = 0.9 + w.rand() * 0.8; } else a.cool = AI.burstGap;
     }
   }
   return it;

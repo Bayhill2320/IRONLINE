@@ -3,16 +3,18 @@ export type Zone = 'head' | 'thorax' | 'stomach' | 'larm' | 'rarm' | 'lleg' | 'r
 export const ZONES: Zone[] = ['head', 'thorax', 'stomach', 'larm', 'rarm', 'lleg', 'rleg'];
 export const ZONE_HP: Record<Zone, number> = { head: 35, thorax: 85, stomach: 70, larm: 60, rarm: 60, lleg: 65, rleg: 65 };
 export const LIMBS: Zone[] = ['larm', 'rarm', 'lleg', 'rleg'];
-export const BLEED = { light: 0.7, heavy: 2.2 };   // HP per second
+/** Blood lost per second, in percent of your blood. Light ≈ 5 min to empty, heavy ≈ 75 s. */
+export const BLEED = { light: 0.33, heavy: 1.3 };
 
 export interface Bleed { zone: Zone; heavy: boolean }
 export interface Body {
   hp: Record<Zone, number>; bleeds: Bleed[]; fractures: Zone[];
   pain: number;           // 0..1, from fractures, blacked-out limbs and fresh wounds
   painkiller: number;     // seconds left
+  blood: number;          // 0..100 %: bleeding drains it; at 0 you die of your injuries
   dead: boolean;
 }
-export const newBody = (): Body => ({ hp: { ...ZONE_HP }, bleeds: [], fractures: [], pain: 0, painkiller: 0, dead: false });
+export const newBody = (): Body => ({ hp: { ...ZONE_HP }, bleeds: [], fractures: [], pain: 0, painkiller: 0, blood: 100, dead: false });
 
 /** Random hit location for a shot that reached the body (thorax-heavy, like centre-mass fire). */
 export function hitZone(r: number): Zone {
@@ -40,18 +42,17 @@ export function damage(b: Body, zone: Zone, dmg: number, rand: () => number, o: 
   }
   if (LIMBS.includes(zone) && rand() < (o.fracture ?? (dmg > 30 ? 0.15 : 0.04)) && !b.fractures.includes(zone)) b.fractures.push(zone);
   b.pain = Math.min(1, b.pain + dmg / 90);
+  b.blood = Math.max(0, b.blood - dmg * 0.12);          // every wound costs some blood
   check(b);
 }
-function check(b: Body) { if (b.hp.head <= 0 || b.hp.thorax <= 0) b.dead = true; }
+function check(b: Body) { if (b.hp.head <= 0 || b.hp.thorax <= 0 || b.blood <= 0) b.dead = true; }
 
 /** Time passes: bleeds drain HP, pain settles toward what your injuries justify. */
 export function tick(b: Body, dt: number) {
   if (b.dead) return;
-  for (const bl of b.bleeds) {
-    const amt = (bl.heavy ? BLEED.heavy : BLEED.light) * dt;
-    if (b.hp[bl.zone] > 0) b.hp[bl.zone] = Math.max(0, b.hp[bl.zone] - amt);
-    else b.hp.thorax = Math.max(0, b.hp.thorax - amt * 0.6);
-  }
+  // bleeding drains blood (not the wounded part); with no bleeds it slowly comes back
+  const loss = b.bleeds.reduce((s, bl) => s + (bl.heavy ? BLEED.heavy : BLEED.light), 0);
+  b.blood = Math.max(0, Math.min(100, b.blood + (loss > 0 ? -loss : 0.04) * dt));
   b.painkiller = Math.max(0, b.painkiller - dt);
   const base = Math.min(1, b.fractures.length * 0.2 + LIMBS.filter((z) => b.hp[z] <= 0).length * 0.2 + (1 - b.hp.thorax / ZONE_HP.thorax) * 0.2);
   b.pain += (base - b.pain) * Math.min(1, dt * 0.25);

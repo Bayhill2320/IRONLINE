@@ -3,7 +3,7 @@
 // on that part to work through each step. Time keeps running; getting hit interrupts the step you're on.
 import { el } from './fx';
 import { COL, ZONES as FIG, ZoneState } from './hud';
-import { Body, cantTreat, MED, MedId, MEDS, NAMES, Zone, ZONE_HP, ZONES } from '../sim/medical';
+import { BLEED, Body, cantTreat, MED, MedId, MEDS, NAMES, Zone, ZONE_HP, ZONES } from '../sim/medical';
 
 export interface Procedure { id: MedId; zone: Zone; step: number; t: number }
 
@@ -80,6 +80,7 @@ export class HealthMenu {
       const tags = [bl ? `<span style="color:${bl.heavy ? '#E0483E' : '#E8772E'}">${bl.heavy ? 'HEAVY BLEED' : 'BLEED'}</span>` : '', fr ? '<span style="color:#E8772E">FRACTURE</span>' : '', b.hp[z] <= 0 ? '<span style="color:#E0483E">BLACKED OUT</span>' : ''].join(' ');
       return `<div class="hm-row" data-z="${z}"><b>${NAMES[z].toUpperCase()}</b><span class="hp">${Math.ceil(b.hp[z])} / ${ZONE_HP[z]}</span>${tags}</div>`;
     }).join('');
+    const bc = b.blood < 25 ? '#E0483E' : b.blood < 50 ? '#E8772E' : '#ECEAE4', loss = b.bleeds.reduce((t, x) => t + (x.heavy ? BLEED.heavy : BLEED.light), 0);
     let work = '<div class="hm-hint">Drag a med onto a body part. Then <b>hold the mouse</b> on that part to work.</div>';
     if (p) {
       const steps = MED[p.id].steps, [name, need] = steps[p.step];
@@ -94,7 +95,9 @@ export class HealthMenu {
       <i>${meds[m.id]}</i><span>${m.name}${m.key ? ` · ${m.key}` : ''}</span></div>`).join('');
     this.root.innerHTML = `<div class="hm-tabs"><span data-tab="inv">INVENTORY</span><span class="on" data-tab="health">HEALTH</span><span data-tab="map">MAP</span><span data-tab="notes">NOTES</span><em>TAB · CLOSE</em></div>
       <div class="hm-body">
-        <div class="hm-fig"><svg viewBox="0 0 74 118" width="236" height="377">${fig}</svg></div>
+        <div class="hm-fig"><svg viewBox="0 0 74 118" width="236" height="377">${fig}</svg>
+          <div class="hm-blood"><small>BLOOD</small><b style="color:${bc}">${Math.ceil(b.blood)}%</b><i><u style="width:${b.blood}%;background:${bc}"></u></i>
+          <span>${loss ? `Losing ${loss.toFixed(1)}% a second` : b.blood < 100 ? 'Not bleeding · slowly recovering' : 'Not bleeding'}</span></div></div>
         <div class="hm-list"><h3>INJURIES</h3>${marks}${work}</div>
         <div class="hm-meds"><h3>MEDS</h3><div class="hm-grid">${slots}</div>
           <p>Bandages and painkillers also work from the quick keys. Tourniquets, splints and surgery have to be done here. The world doesn't stop while you work.</p></div>

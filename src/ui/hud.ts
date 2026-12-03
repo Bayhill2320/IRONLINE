@@ -36,7 +36,7 @@ export class Hud {
         <div class="loc"><b></b><span></span></div></div>
       <div class="obj"><small></small><b></b><div class="bar"><i></i></div></div>
       <div class="body"><svg class="fig" width="70" height="111" viewBox="0 0 74 118" aria-label="Body status"></svg>
-        <div class="info"><div class="status"></div><div class="stance"></div><div class="stam"><i style="width:100%"></i></div><div class="meds"></div></div></div>
+        <div class="info"><div class="bloodline"><span>BLOOD</span><b>100%</b><i><u style="width:100%"></u></i></div><div class="status"></div><div class="stance"></div><div class="stam"><i style="width:100%"></i></div><div class="meds"></div></div></div>
       <div class="wpn"><img class="sil" src="${import.meta.env.BASE_URL}assets/img/hud_hx4.png" alt="">
         <div class="name"><span class="gname">HX-4 CARBINE</span> <span class="mode"></span></div><div class="mags"></div>
         <div class="round"></div><div class="nades"></div></div>
@@ -78,6 +78,11 @@ export class Hud {
   }
   nades(items: { name: string; n: number; sel: boolean }[]) {
     this.q('.nades').innerHTML = items.map((g) => `<span class="${g.sel ? 'sel' : ''} ${g.n ? '' : 'out'}">${g.name} ${g.n}</span>`).join('');
+  }
+  /** Blood left (0..100 %). Orange under half, red under a quarter. */
+  blood(pct: number) {
+    const c = pct < 25 ? '#E0483E' : pct < 50 ? '#E8772E' : '#ECEAE4', b = this.q('.bloodline b'), u = this.q('.bloodline u');
+    b.textContent = `${Math.ceil(pct)}%`; b.style.color = c; u.style.width = `${pct}%`; u.style.background = c;
   }
   stamina(k: number) { (this.q('.stam i')).style.width = `${Math.round(k * 100)}%`; }
   objective(on: boolean, label = '', big = '', k = 0) {
