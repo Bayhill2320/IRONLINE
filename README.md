@@ -14,7 +14,7 @@ npm run dev        # then open the address it prints
 sights (hold, or toggle in Settings) · Click fire · X fire mode · R reload · T check mag · F doors / gun rack ·
 L flashlight · 1 primary / 2 pistol · H hide HUD · ~ debug overlay · Esc pause (hold Esc to skip the opening crawl)
 
-Add `#day`, `#dusk` or `#night` to the address to force the light level (otherwise it's random each raid).
+Add `#day`, `#dusk` or `#night`, and/or `#clear`, `#overcast`, `#rain` or `#fog`, to the address to force the conditions (e.g. `#night-rain`); otherwise they're random each raid.
 
 ## What's in 0.2 ("it feels like a shooter")
 
@@ -23,7 +23,9 @@ Add `#day`, `#dusk` or `#night` to the address to force the light level (otherwi
 - Recoil: spread grows with each shot and recovers, gun kick and a small screen shake; the crosshair shows the real spread.
 - Six guns with different jobs (HX-4, SV-47, MX9-S, Model 12 pump, Warden DMR, P19 pistol); X switches semi/auto only where the gun has both. Swap rifles at the rack in the vacant lot.
 - Bullets go through wood, doors, glass and cars (less so for weak rounds), break windows and leave holes.
-- Door Kickers-style vision cone with fog of war; day, dusk or night, with a flashlight at night.
+- Vision cone in the look of the Willamette concept boards: soft light inside your view, and outside it as dark as the time of day and weather make it. Day/dusk/night × clear/overcast/rain/fog, each graded like the concepts. Flashlight (L) at night stops at walls and spills through doors; enemies in the beam spot you faster, but you see them first.
+- Crosshair: a dot; when aiming down sights two lines close in as you steady and meet (orange) at best accuracy, and jump apart with recoil.
+- Settings: aim down sights and lean can each be hold or toggle.
 - Injuries: blood creeps in at the screen edges, colour drains, heartbeat when badly hurt; the HUD stays clear.
 
 ## What's in 0.1 (first playable slice)

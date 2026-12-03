@@ -11,7 +11,7 @@ html, body { margin: 0; height: 100%; background: #000; color: var(--txt); font-
 #game canvas { display: block; image-rendering: pixelated; }
 #ui { pointer-events: none; }
 #ui > * { pointer-events: auto; }
-#ui > .hud { pointer-events: none; }
+#ui > .hud, #ui > .blood, #ui > .xh, #ui > .dbg { pointer-events: none; }
 .screen { position: absolute; inset: 0; overflow: hidden; background: #000; }
 .fade-in { animation: fadein 1.2s ease-out both; }
 @keyframes fadein { from { opacity: 0; } }
@@ -144,12 +144,11 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 
 /* ---------- crosshair, blood, debug (0.2) ---------- */
 #game canvas { cursor: none; }
-.xh { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; --r: 20px; transition: opacity 0.2s; z-index: 3; }
-.xh i { position: absolute; background: #ECEAE4; box-shadow: 0 0 2px rgba(0, 0, 0, 0.9); transition: transform 0.05s linear; }
-.xh .t, .xh .b { left: -1px; width: 2px; height: 9px; } .xh .l, .xh .r { top: -1px; height: 2px; width: 9px; }
-.xh .t { top: calc(-1 * var(--r) - 9px); } .xh .b { top: var(--r); } .xh .l { left: calc(-1 * var(--r) - 9px); } .xh .r { left: var(--r); }
-.xh b { position: absolute; left: -1.5px; top: -1.5px; width: 3px; height: 3px; background: #ECEAE4; box-shadow: 0 0 2px #000; }
-.xh.ads i { background: #fff; } .xh.ads b { background: var(--acc); }
+.xh { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; --g: 20px; transition: opacity 0.2s; z-index: 3; }
+.xh b { position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; background: #ECEAE4; box-shadow: 0 0 2px rgba(0, 0, 0, 0.95); }
+.xh i { position: absolute; top: -7px; width: 2px; height: 14px; background: #ECEAE4; box-shadow: 0 0 2px rgba(0, 0, 0, 0.95); opacity: 0; transition: opacity 0.15s, transform 0.06s linear, background 0.15s; }
+.xh .l { left: -1px; transform: translateX(calc(-1 * var(--g))); } .xh .r { left: -1px; transform: translateX(var(--g)); }
+.xh.ads i { opacity: 1; } .xh.tight i { background: var(--acc); }
 .blood { position: absolute; inset: 0; pointer-events: none; --k: 0; opacity: calc(var(--k) * 1.2);
   -webkit-mask-image: radial-gradient(ellipse at 50% 50%, transparent calc(78% - var(--k) * 40%), #000 calc(100% - var(--k) * 12%));
   mask-image: radial-gradient(ellipse at 50% 50%, transparent calc(78% - var(--k) * 40%), #000 calc(100% - var(--k) * 12%)); }

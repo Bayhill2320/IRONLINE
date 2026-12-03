@@ -1,15 +1,21 @@
 // Screen overlays that sit between the game and the HUD: crosshair, blood at the edges, debug readout.
 import { el } from './fx';
 
-/** Crosshair at the mouse. Four ticks sit on the edge of the shot cone, so you see the spread open and close. */
+/**
+ * Crosshair: a dot at the mouse. While aiming down sights, two short lines sit either side of it. They close in
+ * as you steady (still, braced, recoil settled) and meet when you're as accurate as that gun gets; each shot
+ * pushes them apart. They turn orange when they meet.
+ */
 export class Crosshair {
-  root = el('div', 'xh', '<i class="t"></i><i class="r"></i><i class="b"></i><i class="l"></i><b></b>');
+  root = el('div', 'xh', '<i class="l"></i><i class="r"></i><b></b>');
   constructor(parent: HTMLElement) { parent.append(this.root); }
-  set(x: number, y: number, radiusPx: number, ads: boolean, visible = true) {
-    const r = Math.max(5, Math.min(260, radiusPx));
+  /** gap 0..1: 0 = most accurate, 1 = wide open. */
+  set(x: number, y: number, gap: number, ads: boolean, visible = true) {
+    const g = Math.max(0, Math.min(1, gap));
     this.root.style.transform = `translate(${x}px, ${y}px)`;
-    this.root.style.setProperty('--r', `${r}px`);
-    this.root.classList.toggle('ads', ads); this.root.style.opacity = visible ? '1' : '0';
+    this.root.style.setProperty('--g', `${(3 + g * 46).toFixed(1)}px`);
+    this.root.classList.toggle('ads', ads); this.root.classList.toggle('tight', ads && g < 0.04);
+    this.root.style.opacity = visible ? '1' : '0';
   }
   destroy() { this.root.remove(); }
 }

@@ -10,7 +10,8 @@ import { makeRng } from '../core/rng';
 import { PRIMARIES, WEAPONS } from '../data/weapons';
 import { Gun, SpreadCtx, Stance } from '../sim/weapon';
 import { clearSight, Material, Solid, Target, traceShot } from '../sim/ballistics';
-import { Light, LIGHT, visibility, circleVisibility } from '../sim/vision';
+import { conditions, Conditions, Light, Weather, visibility, circleVisibility } from '../sim/vision';
+import { Lighting } from './lighting';
 import { inRect, pointInPoly, Pt, Rect, wrapAngle } from '../sim/geom';
 
 const PPM = 96, D2R = Math.PI / 180;
@@ -37,19 +38,18 @@ interface Particle { x: number; y: number; vx: number; vy: number; life: number;
 export class RaidScene extends Phaser.Scene {
   private L!: Level; private hud!: Hud; private xh!: Crosshair; private blood!: BloodVignette; private dbg!: Debug;
   private onEnd!: (r: RaidResult) => void; private bus = new EventBus(); private rand = makeRng(Date.now() & 0xffff);
-  private light: Light = 'day';
+  private light: Light = 'day'; private weather: Weather = 'overcast'; private cond!: Conditions; private lit!: Lighting;
   // world
   private moveSolids: Rect[] = []; private solids: Solid[] = []; private doors: Door[] = [];
   private windows: Level['windows'] = []; private plates: { x: number; y: number; hit: number }[] = []; private paper = { x: 0, y: 0 };
   // drawing
   private player!: Phaser.GameObjects.Image; private roof!: Phaser.GameObjects.Image; private awning!: Phaser.GameObjects.Image;
   private decals!: Phaser.GameObjects.Graphics; private doorG!: Phaser.GameObjects.Graphics; private fxg!: Phaser.GameObjects.Graphics; private dbgG!: Phaser.GameObjects.Graphics;
-  private fog!: Phaser.GameObjects.RenderTexture; private fogG!: Phaser.GameObjects.Graphics; private fogW = 0; private fogH = 0;
   private particles: Particle[] = []; private tracers: { x0: number; y0: number; x1: number; y1: number; t: number; c: number }[] = [];
   private flash = 0;
   // player state (metres, radians)
   private x = 0; private y = 0; private vx = 0; private vy = 0; private facing = 0; private aim = 0;
-  private stance: Stance = 'stand'; private stanceT = 0; private lean = 0; private ads = 0; private adsToggled = false;
+  private stance: Stance = 'stand'; private stanceT = 0; private lean = 0; private leanDir = 0; private ads = 0; private adsToggled = false;
   private stam = 1; private stepAcc = 0; private lastRun = -9; private torch = false; private kick = 0;
   private guns: Gun[] = []; private gi = 0; private swapT = 0; private trigger = false; private triggerWas = false;
   private hp: Record<Zone, number> = { ...ZONE_HP }; private bleeds: { zone: Zone; rate: number }[] = []; private hitFlash = 0; private beatT = 0;
@@ -68,8 +68,12 @@ export class RaidScene extends Phaser.Scene {
     this.dbg = new Debug(data.hudParent);
     const h = location.hash, r = Math.random();
     this.light = h.includes('night') ? 'night' : h.includes('dusk') ? 'dusk' : h.includes('day') ? 'day' : r < 0.5 ? 'day' : r < 0.85 ? 'dusk' : 'night';
+    const w = Math.random();
+    this.weather = h.includes('rain') ? 'rain' : h.includes('fog') ? 'fog' : h.includes('clear') ? 'clear' : h.includes('overcast') ? 'overcast'
+      : w < 0.45 ? 'overcast' : w < 0.65 ? 'clear' : w < 0.85 ? 'rain' : 'fog';
+    this.cond = conditions(this.light, this.weather);
     Object.assign(this, { enemies: [], particles: [], tracers: [], bleeds: [], hp: { ...ZONE_HP }, elapsed: 0, left: RAID_SECONDS, heat: 1, shots: 0, hitsDone: 0, kills: 0,
-      extractT: 0, over: false, combat: false, paused: false, stance: 'stand', lean: 0, ads: 0, adsToggled: false, stam: 1, vx: 0, vy: 0, torch: this.light === 'night', gi: 0, swapT: 0, hitFlash: 0, fogW: 0, fogH: 0 });
+      extractT: 0, over: false, combat: false, paused: false, stance: 'stand', lean: 0, ads: 0, adsToggled: false, stam: 1, vx: 0, vy: 0, torch: this.light === 'night', gi: 0, swapT: 0, hitFlash: 0, leanDir: 0 });
     this.guns = [new Gun(WEAPONS.hx4), new Gun(WEAPONS.p19)];
   }
 
@@ -101,10 +105,10 @@ export class RaidScene extends Phaser.Scene {
     this.fxg = this.add.graphics().setDepth(12);
     this.roof = this.add.image(L.roof.x * PPM, L.roof.y * PPM, 'diner_roof').setOrigin(0).setDepth(20).setAlpha(0);
     this.awning = this.add.image(L.awning.x * PPM, L.awning.y * PPM, 'diner_awning').setOrigin(0).setDepth(20);
-    this.fogG = this.make.graphics({}, false);
     this.dbgG = this.add.graphics().setDepth(40);
     const cam = this.cameras.main; cam.setBounds(0, 0, L.w * PPM, L.h * PPM); cam.setBackgroundColor('#000');
-    this.fit(); this.scale.on('resize', this.fit, this); cam.centerOn(this.x * PPM, this.y * PPM);
+    cam.setZoom(this.scale.height / 1080); this.lit = new Lighting(this, this.cond);
+    this.scale.on('resize', this.fit, this); cam.centerOn(this.x * PPM, this.y * PPM);
 
     const kb = this.input.keyboard!;
     this.keys = kb.addKeys('W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,ONE,TWO,ESC,BACKTICK') as Record<string, Phaser.Input.Keyboard.Key>;
@@ -116,6 +120,8 @@ export class RaidScene extends Phaser.Scene {
     this.keys.T.on('down', () => { this.say(`${this.gun.def.name}: ${this.gun.check()}`); this.hudDirty = true; });
     this.keys.F.on('down', () => this.interact());
     this.keys.L.on('down', () => { this.torch = !this.torch; sfxClick(); });
+    const lean = (d: number) => { if (settings.leanToggle) this.leanDir = this.leanDir === d ? 0 : d; };
+    this.keys.Q.on('down', () => lean(-1)); this.keys.E.on('down', () => lean(1));
     this.keys.ONE.on('down', () => this.swapTo(0)); this.keys.TWO.on('down', () => this.swapTo(1));
     this.keys.ESC.on('down', () => this.togglePause());
     this.keys.BACKTICK.on('down', () => this.dbg.toggle());
@@ -123,25 +129,19 @@ export class RaidScene extends Phaser.Scene {
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => { if (p.rightButtonDown() && settings.adsToggle) this.adsToggled = !this.adsToggled; });
 
     this.bus.on('shot', (e) => { if (e.by === 'player') this.enemiesHear(e.x, e.y, e.loud); });
-    this.bus.on('step', (e) => { if (e.run) this.enemiesHear(e.x, e.y, 12); });
+    this.bus.on('step', (e) => { if (e.run) this.enemiesHear(e.x, e.y, 12 * this.cond.hearing); });
 
     this.hud.heat(this.heat); this.hud.stance('STAND');
-    this.hud.location(null, `MARLOW · MAIN STREET · ${LIGHT[this.light].label}`);
+    this.hud.location(null, `MARLOW · MAIN STREET · ${this.cond.label}`);
     this.refreshBody();
     if (settings.exploreMusic) playMusic(EXPLORE_TRACKS, { volume: 0.45, fade: 6000 }); else stopMusic(2000);
     (window as unknown as { __raid?: RaidScene }).__raid = this;   // handy for automated playtests
-    this.events.once('shutdown', () => { [this.hud, this.xh, this.blood, this.dbg].forEach((u) => u.destroy()); this.bus.clear(); this.scale.off('resize', this.fit, this); this.fog?.destroy(); });
+    this.events.once('shutdown', () => { [this.hud, this.xh, this.blood, this.dbg].forEach((u) => u.destroy()); this.bus.clear(); this.scale.off('resize', this.fit, this); this.lit.destroy(); });
   }
 
   // ------------------------------------------------------------------ setup helpers
   private get gun() { return this.guns[this.gi]; }
-  private fit() { this.cameras.main.setZoom(this.scale.height / 1080); this.makeFog(); }   // 11.25 m of world vertically on any screen
-  private makeFog() {
-    const cam = this.cameras.main, w = Math.ceil(cam.width / cam.zoom) + 8, h = Math.ceil(cam.height / cam.zoom) + 8;
-    if (this.fog && this.fog.active && w === this.fogW && h === this.fogH) return;
-    this.fog?.destroy(); this.fogW = w; this.fogH = h;
-    this.fog = this.add.renderTexture(0, 0, w, h).setOrigin(0).setDepth(30);
-  }
+  private fit() { this.cameras.main.setZoom(this.scale.height / 1080); this.lit?.resize(); }   // 11.25 m of world vertically on any screen
   private rebuildSolids() {
     this.solids = this.L.colliders.map((c) => {
       if (c.m === 'glass' && this.windows[c.win!]?.broken) return { r: c.r, m: 'low' as Material, id: c.win };
@@ -350,7 +350,9 @@ export class RaidScene extends Phaser.Scene {
     const running = k.SHIFT.isDown && il > 0 && this.stance === 'stand' && this.stam > 0.05 && legs > 0.3 && !adsWanted;
     if (running) this.lastRun = this.elapsed;
     this.ads += ((adsWanted && !running && this.swapT <= 0 ? 1 : 0) - this.ads) * Math.min(1, (dt / this.gun.def.adsTime) * 2.2);
-    this.lean += ((running ? 0 : (k.E.isDown ? 1 : 0) - (k.Q.isDown ? 1 : 0)) - this.lean) * Math.min(1, dt * 8);
+    const leanWant = settings.leanToggle ? this.leanDir : (k.E.isDown ? 1 : 0) - (k.Q.isDown ? 1 : 0);
+    if (running) this.leanDir = 0;
+    this.lean += ((running ? 0 : leanWant) - this.lean) * Math.min(1, dt * 8);
 
     // --- movement with weight: speed up and slow down over time, never instant
     const base = this.stance === 'prone' ? 0.45 : this.stance === 'crouch' ? 0.9 : running ? 4.3 : 1.55;
@@ -413,12 +415,8 @@ export class RaidScene extends Phaser.Scene {
     this.awning.setAlpha(Phaser.Math.Linear(this.awning.alpha, inRect(this.x, this.y, L.awning.under) ? 0.2 : 1, Math.min(1, dt * 5)));
     const zone = L.zones.find((z) => inRect(this.x, this.y, z.rect)); if (zone) this.hud.location(zone.name, zone.area);
 
-    // --- what you can see
-    const lt = LIGHT[this.light], half = (this.ads > 0.5 ? 38 : 55) * D2R, torchOn = this.torch;
-    const range = (a: number) => (this.light === 'night' && torchOn && Math.abs(wrapAngle(a - this.facing)) < 20 * D2R ? 24 : lt.range);
-    this.poly = visibility(this.solids, vx0, vy0, this.facing, half, range, 150);
-    this.circ = circleVisibility(this.solids, vx0, vy0, 1.5, 40);
-    this.makeFog(); this.drawFog(lt.outside, torchOn && this.light !== 'day' ? lt.inside * 0.5 : lt.inside);
+    // --- what you can see: a soft cone like the concept boards; outside it depends on light and weather
+    this.drawLight(vx0, vy0);
 
     // --- enemies
     for (const e of this.enemies) this.updateEnemy(e, dt, vx0, vy0);
@@ -444,8 +442,8 @@ export class RaidScene extends Phaser.Scene {
 
     // --- effects + crosshair (on the edge of the real shot cone at the cursor's distance)
     this.drawEffects(dt, vx0, vy0);
-    const dist = Math.hypot(p.worldX / PPM - vx0, p.worldY / PPM - vy0);
-    this.xh.set(p.x, p.y, Math.tan(g.spread(this.spreadCtx()) * D2R) * dist * PPM * cam.zoom, this.ads > 0.6);
+    const sc = this.spreadCtx(), now = g.spread(sc), best = g.spread({ ...sc, ads: 1, speed: 0, running: false }) - g.bloom * 0.55;
+    this.xh.set(p.x, p.y, (now - best) / Math.max(0.15, best * 2.5), this.ads > 0.6);
     // --- HUD
     if (this.noteT > 0) { this.noteT -= dt; if (this.noteT <= 0) { this.note = ''; this.hudDirty = true; } }
     if (this.hudDirty) {
@@ -479,10 +477,13 @@ export class RaidScene extends Phaser.Scene {
     if (!e.alive) return;
     const dx = vx0 - e.x, dy = vy0 - e.y, dist = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
     const los = dist < 45 && clearSight(this.solids, e.x, e.y, vx0, vy0);
-    const lt = LIGHT[this.light];
-    const torchSeen = this.torch && this.light !== 'day' && Math.abs(wrapAngle(Math.atan2(e.y - this.y, e.x - this.x) - this.facing)) < 25 * D2R;
+    // Flashlight, Ready or Not style: an enemy caught in the beam spots you quicker, and one facing you sees the
+    // light from further off. You also see them first in the beam, so it cuts both ways.
+    const lit = this.torch && this.cond.torch > 0, inBeam = lit && Math.abs(wrapAngle(Math.atan2(e.y - this.y, e.x - this.x) - this.facing)) < 20 * D2R && dist < 30;
+    const seesLight = lit && Math.abs(wrapAngle(ang - e.facing)) < 1.0;
+    const spot = inBeam ? 1.6 : seesLight ? Math.max(this.cond.enemySpot, 0.9) : this.cond.enemySpot;
     const inView = Math.abs(wrapAngle(ang - e.facing)) < 1.25 || dist < 3;
-    const exposure = (this.stance === 'prone' ? 0.35 : this.stance === 'crouch' ? 0.65 : 1) * (Math.hypot(this.vx, this.vy) > 0.3 ? 1.3 : 0.8) * (torchSeen ? 2.5 : lt.enemySpot);
+    const exposure = (this.stance === 'prone' ? 0.35 : this.stance === 'crouch' ? 0.65 : 1) * (Math.hypot(this.vx, this.vy) > 0.3 ? 1.3 : 0.8) * spot;
     if (los && (inView || e.seen > 0.2)) e.seen = Math.min(2, e.seen + dt * exposure * (dist < 8 ? 2.2 : dist < 20 ? 1.2 : 0.6));
     else e.seen = Math.max(0, e.seen - dt * 0.35);
     if (e.heard > 0) { e.heard -= dt * 0.3; e.facing += Phaser.Math.Clamp(wrapAngle(ang - e.facing), -dt * 2, dt * 2); }
@@ -509,20 +510,25 @@ export class RaidScene extends Phaser.Scene {
       g.fillStyle(0x3a3a3a, 1).fillCircle(d.hx * PPM, d.hy * PPM, 5);
     }
   }
-  private drawFog(outside: number, inside: number) {
-    const cam = this.cameras.main, ox = cam.worldView.x - 4, oy = cam.worldView.y - 4;
-    this.fog.setPosition(ox, oy);
-    this.fog.clear(); this.fog.fill(0x04060a, outside);
-    const g = this.fogG; g.clear(); g.fillStyle(0xffffff, 1);
-    const toLocal = (pts: Pt[]) => pts.map(([x, y]) => new Phaser.Math.Vector2(x * PPM - ox, y * PPM - oy));
-    g.fillPoints(toLocal(this.poly), true); g.fillPoints(toLocal(this.circ), true);
-    if (this.flash > 0) { const [vx0, vy0] = this.viewOrigin(); g.fillCircle(vx0 * PPM - ox, vy0 * PPM - oy, 3.5 * PPM); }
-    this.fog.erase(g, 0, 0);
-    if (inside > 0) { g.clear(); g.fillStyle(0x04060a, inside); g.fillPoints(toLocal(this.poly), true); g.fillPoints(toLocal(this.circ), true); this.fog.draw(g, 0, 0); }
-    this.fog.render();
+  private drawLight(vx0: number, vy0: number) {
+    const c = this.cond, half = (this.ads > 0.5 ? 38 : 55) * D2R, soft = 14 * D2R, torch = this.torch && c.torch > 0;
+    const beamRange = this.light === 'night' ? 24 : 16, beamHalf = 20 * D2R;
+    // what you can actually see (used for showing enemies): the cone, plus the beam's reach at night
+    const range = (a: number) => (torch && Math.abs(wrapAngle(a - this.facing)) < beamHalf ? Math.max(c.range, beamRange) : c.range);
+    this.poly = visibility(this.solids, vx0, vy0, this.facing, half, range, 150);
+    this.circ = circleVisibility(this.solids, vx0, vy0, 1.5, 40);
+    // the light map: soft edges (extra rays outside the cone that fade out), far end fading with distance
+    const L = this.lit; L.begin();
+    const wide = visibility(this.solids, vx0, vy0, this.facing, half + soft, () => c.range, 170).slice(1);
+    L.cone(vx0, vy0, wide, Math.round(170 * soft / (2 * (half + soft))) + 2, c.range);
+    L.pool(vx0, vy0, circleVisibility(this.solids, vx0, vy0, 2.2, 40), this.light === 'night' ? 0x101418 : 0x2a2a2a);
+    if (torch) L.beam(vx0, vy0, visibility(this.solids, vx0, vy0, this.facing, beamHalf, () => beamRange, 60).slice(1), beamRange, this.light === 'night' ? 1 : 0.6);
+    if (this.flash > 0) L.pool(vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, circleVisibility(this.solids, vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, 4, 32), this.gun.def.suppressed ? 0x302a20 : 0x806a48);
+    L.end();
   }
   private drawEffects(dt: number, vx0: number, vy0: number) {
     const g = this.fxg; g.clear();
+    this.lit.rain(g, dt, this.L.roof.inside);
     this.tracers = this.tracers.filter((t) => (t.t -= dt) > 0);
     for (const t of this.tracers) g.lineStyle(2, t.c, Math.min(1, t.t * 20)).lineBetween(t.x0 * PPM, t.y0 * PPM, t.x1 * PPM, t.y1 * PPM);
     this.particles = this.particles.filter((q) => (q.life -= dt) > 0);
