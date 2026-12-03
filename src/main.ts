@@ -33,8 +33,9 @@ async function intro() {
 
 function raid(): Promise<RaidResult> {
   return new Promise((resolve) => {
-    gameEl.style.display = 'block';
-    const data = { hudParent: ui, onEnd: (r: RaidResult) => { setTimeout(() => { game!.scene.stop('raid'); gameEl.style.display = 'none'; resolve(r); }, 900); } };
+    // The game stays laid out between raids (only made invisible), so it never shrinks to 0×0 and wakes up black.
+    gameEl.style.display = 'block'; gameEl.style.visibility = 'visible';
+    const data = { hudParent: ui, onEnd: (r: RaidResult) => { setTimeout(() => { game!.scene.stop('raid'); gameEl.style.visibility = 'hidden'; resolve(r); }, 900); } };
     if (!game) {
       game = new Phaser.Game({
         type: Phaser.AUTO, parent: gameEl, backgroundColor: '#000', pixelArt: true,
@@ -42,7 +43,7 @@ function raid(): Promise<RaidResult> {
         scene: [],
       });
       game.scene.add('raid', RaidScene, true, data);
-    } else game.scene.start('raid', data);
+    } else { game.scale.refresh(); game.scene.start('raid', data); }
   });
 }
 

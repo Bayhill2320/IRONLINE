@@ -107,7 +107,7 @@ export class RaidScene extends Phaser.Scene {
     this.awning = this.add.image(L.awning.x * PPM, L.awning.y * PPM, 'diner_awning').setOrigin(0).setDepth(20);
     this.dbgG = this.add.graphics().setDepth(40);
     const cam = this.cameras.main; cam.setBounds(0, 0, L.w * PPM, L.h * PPM); cam.setBackgroundColor('#000');
-    cam.setZoom(this.scale.height / 1080); this.lit = new Lighting(this, this.cond);
+    cam.setZoom(this.zoomFor()); this.lit = new Lighting(this, this.cond);
     this.scale.on('resize', this.fit, this); cam.centerOn(this.x * PPM, this.y * PPM);
 
     const kb = this.input.keyboard!;
@@ -141,7 +141,9 @@ export class RaidScene extends Phaser.Scene {
 
   // ------------------------------------------------------------------ setup helpers
   private get gun() { return this.guns[this.gi]; }
-  private fit() { this.cameras.main.setZoom(this.scale.height / 1080); this.lit?.resize(); }   // 11.25 m of world vertically on any screen
+  /** 11.25 m of world vertically on any screen (falls back to the window size if the game hasn't been laid out yet). */
+  private zoomFor() { return Math.max(200, this.scale.height || innerHeight) / 1080; }
+  private fit() { this.cameras.main.setZoom(this.zoomFor()); this.lit?.resize(); }   // 11.25 m of world vertically on any screen
   private rebuildSolids() {
     this.solids = this.L.colliders.map((c) => {
       if (c.m === 'glass' && this.windows[c.win!]?.broken) return { r: c.r, m: 'low' as Material, id: c.win };

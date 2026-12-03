@@ -30,6 +30,7 @@ export class Lighting {
   /** The light map is the size of the visible world area; rebuild it when the window changes. */
   resize() {
     const cam = this.scene.cameras.main, w = Math.ceil((cam.width / cam.zoom + 40) * RES), h = Math.ceil((cam.height / cam.zoom + 40) * RES);
+    if (!(w > 0 && h > 0 && w < 8192 && h < 8192)) return;   // never build it at a broken size
     if (this.map?.active && w === this.w && h === this.h) return;
     this.map?.destroy(); this.src?.destroy(); this.w = w; this.h = h;
     this.map = this.scene.add.renderTexture(0, 0, w, h).setOrigin(0).setScale(1 / RES).setDepth(30).setBlendMode(Phaser.BlendModes.MULTIPLY);
@@ -38,7 +39,7 @@ export class Lighting {
   }
 
   begin() {
-    this.resize();
+    this.resize(); if (!this.map) return;
     const v = this.scene.cameras.main.worldView;
     this.ox = v.x - 20; this.oy = v.y - 20;
     this.map.setPosition(this.ox, this.oy);
@@ -87,6 +88,7 @@ export class Lighting {
   }
 
   end() {
+    if (!this.map) return;
     this.src.draw(this.g, 0, 0); this.src.render();
     this.map.clear(); this.map.draw(this.src, 0, 0); this.map.render();
   }
