@@ -1,0 +1,78 @@
+// IRONLINE: boot → (first time) crawl → title → main menu → raid → summary → menu.
+import Phaser from 'phaser';
+import './style.css';
+import { bayhill, headphones } from './ui/boot';
+import { crawl } from './ui/crawl';
+import { title } from './ui/title';
+import { menu } from './ui/menu';
+import { el } from './ui/fx';
+import { RaidScene, RaidResult } from './game/RaidScene';
+import { MENU_TRACKS, playMusic, stopMusic } from './audio';
+import { settings, saveSettings } from './settings';
+
+const ui = document.getElementById('ui')!;
+const gameEl = document.getElementById('game')!;
+let game: Phaser.Game | null = null;
+
+function clickToBegin(): Promise<void> {
+  // Browsers only allow sound after a click or key press.
+  return new Promise((res) => {
+    const s = el('div', 'screen note', 'Click or press any key to begin');
+    s.style.animation = 'none'; s.style.cursor = 'pointer'; ui.append(s);
+    const go = () => { removeEventListener('keydown', go); s.removeEventListener('pointerdown', go); s.remove(); res(); };
+    addEventListener('keydown', go); s.addEventListener('pointerdown', go);
+  });
+}
+
+async function intro() {
+  await headphones(ui);
+  await crawl(ui);
+  settings.seenIntro = true; saveSettings();
+  await title(ui);
+}
+
+function raid(): Promise<RaidResult> {
+  return new Promise((resolve) => {
+    gameEl.style.display = 'block';
+    const data = { hudParent: ui, onEnd: (r: RaidResult) => { setTimeout(() => { game!.scene.stop('raid'); gameEl.style.display = 'none'; resolve(r); }, 900); } };
+    if (!game) {
+      game = new Phaser.Game({
+        type: Phaser.AUTO, parent: gameEl, backgroundColor: '#000', pixelArt: true,
+        scale: { mode: Phaser.Scale.RESIZE, width: innerWidth, height: innerHeight },
+        scene: [],
+      });
+      game.scene.add('raid', RaidScene, true, data);
+    } else game.scene.start('raid', data);
+  });
+}
+
+function summary(r: RaidResult): Promise<void> {
+  return new Promise((res) => {
+    const head = { extracted: ['EXTRACTED', 'var(--ok)'], kia: ['KILLED IN ACTION', 'var(--dng)'], mia: ['MISSING IN ACTION', 'var(--dng)'], quit: ['LEFT THE RAID', 'var(--mut)'] }[r.outcome];
+    const m = Math.floor(r.time / 60), s = String(Math.floor(r.time % 60)).padStart(2, '0');
+    const sc = el('div', 'screen summary fade-in', `
+      <small style="color:${head[1]}">${head[0]}</small><h1>${r.outcome === 'extracted' ? 'East road' : r.place}</h1>
+      <p>Marlow · Main Street · Willamette Valley · ${m}:${s} into the raid${r.killedBy ? ` · killed by ${r.killedBy}` : ''}</p>
+      <div class="stats"><div><b>${m}:${s}</b><span>TIME IN RAID</span></div><div><b>${r.shots} / ${r.hits}</b><span>SHOTS / HITS</span></div><div><b>${r.kills}</b><span>KILLS</span></div></div>
+      <button type="button">BACK TO MENU</button>`);
+    ui.append(sc);
+    const b = sc.querySelector('button')!; b.focus();
+    b.addEventListener('click', () => { sc.remove(); res(); });
+  });
+}
+
+async function run() {
+  gameEl.style.display = 'none';
+  await clickToBegin();
+  if (!settings.seenIntro) { await bayhill(ui, false); await intro(); }
+  else { await bayhill(ui, true); playMusic(MENU_TRACKS, { volume: 0.8, fade: 2500 }); await title(ui); }
+  let musicOn = settings.seenIntro;
+  for (;;) {
+    const choice = await menu(ui, { music: !musicOn }); musicOn = true;
+    if (choice === 'intro') { stopMusic(800); await intro(); musicOn = false; continue; }
+    const r = await raid();
+    await summary(r);
+    musicOn = false;
+  }
+}
+run();
