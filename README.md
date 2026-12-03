@@ -12,10 +12,16 @@ npm run dev        # then open the address it prints
 
 **Controls:** WASD move · Shift run · C crouch · Z prone · Q/E lean · Mouse aim · Right-click aim down
 sights (hold, or toggle in Settings) · Click fire · X fire mode · R reload · T check mag · F doors / gun rack ·
-L flashlight · 1 primary / 2 pistol · 4–8 meds (bandage, tourniquet, splint, painkillers, surgical kit) ·
+L flashlight · 1 primary / 2 pistol · 4 bandage · 7 painkillers · Tab health (tourniquet, splint, surgery: drag onto the body, then hold) ·
 G grenade (tap = short toss, hold = aim, release = throw) · B grenade type · H hide HUD · ~ debug overlay · Esc pause (hold Esc to skip the opening crawl)
 
 Add `#day`, `#dusk` or `#night`, and/or `#clear`, `#overcast`, `#rain` or `#fog`, to the address to force the conditions (e.g. `#night-rain`); otherwise they're random each raid.
+
+## What's in 0.3.5 ("It feels real")
+
+- Animated characters in two layers: legs walk/run/crouch toward where you move, the upper body aims independently and plays reload, throw, meds, door-push and hit frames (pistol has its own grip). Enemies too, with a death pose.
+- Handling: casings and shotgun shells fly out and stay, mags drop on reloads, a seating jolt at the end of a reload, recoil twist per gun, enemies flinch and get knocked off aim when hit, sprinting into a door bangs it open (loud).
+- Injuries are milder (fewer bleeds and fractures, smaller penalties). Serious treatment happens in the Health screen (Tab): drag a tourniquet, splint or surgical kit onto a body part and hold to work; surgery is clean → stitch → dress. Time keeps running and getting hit interrupts the step.
 
 ## What's in 0.3 ("Something to fight")
 

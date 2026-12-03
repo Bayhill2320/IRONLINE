@@ -4,12 +4,12 @@ import { el } from './fx';
 
 export type Zone = 'head' | 'thorax' | 'stomach' | 'rarm' | 'larm' | 'rleg' | 'lleg';
 export type ZoneState = 'ok' | 'hurt' | 'crit' | 'black';
-const ZONES: [Zone, string][] = [
+export const ZONES: [Zone, string][] = [
   ['head', '<ellipse cx="37" cy="11" rx="8" ry="9.5"/>'], ['thorax', '<path d="M25 24 Q37 21 49 24 L48 47 L26 47 Z"/>'],
   ['stomach', '<path d="M26 49 L48 49 L47 64 L27 64 Z"/>'], ['rarm', '<path d="M22 25 L16 28 L12 62 L17 63 L22 36 Z"/>'],
   ['larm', '<path d="M52 25 L58 28 L62 62 L57 63 L52 36 Z"/>'], ['rleg', '<path d="M27 66 L36 66 L35 116 L28 116 Z"/>'],
   ['lleg', '<path d="M38 66 L47 66 L46 116 L39 116 Z"/>']];
-const COL: Record<ZoneState, [string, string]> = { ok: ['rgba(236,234,228,0.16)', 'rgba(236,234,228,0.55)'], hurt: ['rgba(232,119,46,0.75)', '#E8772E'],
+export const COL: Record<ZoneState, [string, string]> = { ok: ['rgba(236,234,228,0.16)', 'rgba(236,234,228,0.55)'], hurt: ['rgba(232,119,46,0.75)', '#E8772E'],
   crit: ['rgba(224,72,62,0.85)', '#E0483E'], black: ['rgba(10,10,10,0.85)', '#E0483E'] };
 
 function magSvg(fills: { f: number; est: boolean }[], cur: number) {
@@ -41,7 +41,7 @@ export class Hud {
         <div class="name"><span class="gname">HX-4 CARBINE</span> <span class="mode"></span></div><div class="mags"></div>
         <div class="round"></div><div class="nades"></div></div>
       <div class="hit"></div>
-      <div class="help">WASD move · Shift run · C crouch · Z prone · Q/E lean · Right-click aim · Click fire · X fire mode · R reload · T check mag · F doors · L light · 1/2 weapons · 4–8 meds · G grenade (hold to aim) · B grenade type · H hide HUD · Esc pause</div>`;
+      <div class="help">WASD move · Shift run · C crouch · Z prone · Q/E lean · Right-click aim · Click fire · X fire mode · R reload · T check mag · F doors · L light · 1/2 weapons · 4 bandage · 7 painkillers · Tab health · G grenade (hold to aim) · B grenade type · H hide HUD · Esc pause</div>`;
     parent.append(this.root);
     setTimeout(() => { const h = this.q('.help'); if (h) h.style.opacity = '0'; }, 12000);
   }

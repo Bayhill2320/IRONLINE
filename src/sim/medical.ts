@@ -32,14 +32,14 @@ export function damage(b: Body, zone: Zone, dmg: number, rand: () => number, o: 
       for (const z of ZONES) if (z !== zone && z !== 'thorax' && z !== 'head' && b.hp[z] > 0) b.hp[z] = Math.max(0, b.hp[z] - left * 0.12);
     }
   }
-  const bc = o.bleed ?? 0.6;
+  const bc = o.bleed ?? 0.4;
   if (rand() < bc) {
-    const heavy = dmg > 28 && rand() < 0.55;
+    const heavy = dmg > 30 && rand() < 0.35;
     const ex = b.bleeds.find((x) => x.zone === zone);
     if (!ex) b.bleeds.push({ zone, heavy }); else if (heavy) ex.heavy = true;
   }
-  if (LIMBS.includes(zone) && rand() < (o.fracture ?? (dmg > 30 ? 0.3 : 0.1)) && !b.fractures.includes(zone)) b.fractures.push(zone);
-  b.pain = Math.min(1, b.pain + dmg / 60);
+  if (LIMBS.includes(zone) && rand() < (o.fracture ?? (dmg > 30 ? 0.15 : 0.04)) && !b.fractures.includes(zone)) b.fractures.push(zone);
+  b.pain = Math.min(1, b.pain + dmg / 90);
   check(b);
 }
 function check(b: Body) { if (b.hp.head <= 0 || b.hp.thorax <= 0) b.dead = true; }
@@ -53,7 +53,7 @@ export function tick(b: Body, dt: number) {
     else b.hp.thorax = Math.max(0, b.hp.thorax - amt * 0.6);
   }
   b.painkiller = Math.max(0, b.painkiller - dt);
-  const base = Math.min(1, b.fractures.length * 0.35 + LIMBS.filter((z) => b.hp[z] <= 0).length * 0.3 + (1 - b.hp.thorax / ZONE_HP.thorax) * 0.3);
+  const base = Math.min(1, b.fractures.length * 0.2 + LIMBS.filter((z) => b.hp[z] <= 0).length * 0.2 + (1 - b.hp.thorax / ZONE_HP.thorax) * 0.2);
   b.pain += (base - b.pain) * Math.min(1, dt * 0.25);
   check(b);
 }
@@ -65,13 +65,14 @@ export const armsHurt = (b: Body) => b.fractures.some((z) => z === 'larm' || z =
 
 // ------------------------------------------------------------------------- meds
 export type MedId = 'bandage' | 'tourniquet' | 'splint' | 'painkillers' | 'surgical';
-export interface MedDef { id: MedId; key: string; name: string; time: number; uses: number }
+/** `key` = quick-use hotkey (only the simple ones); serious treatments are done in the health menu, step by step. */
+export interface MedDef { id: MedId; key: string; name: string; time: number; uses: number; steps: [string, number][] }
 export const MEDS: MedDef[] = [
-  { id: 'bandage', key: '4', name: 'Bandage', time: 3, uses: 3 },
-  { id: 'tourniquet', key: '5', name: 'Tourniquet', time: 2.5, uses: 2 },
-  { id: 'splint', key: '6', name: 'Splint', time: 4, uses: 1 },
-  { id: 'painkillers', key: '7', name: 'Painkillers', time: 2, uses: 4 },
-  { id: 'surgical', key: '8', name: 'Surgical kit', time: 12, uses: 1 },
+  { id: 'bandage', key: '4', name: 'Bandage', time: 3, uses: 3, steps: [['Wrap', 3]] },
+  { id: 'painkillers', key: '7', name: 'Painkillers', time: 2, uses: 4, steps: [['Take', 2]] },
+  { id: 'tourniquet', key: '', name: 'Tourniquet', time: 2.5, uses: 2, steps: [['Tighten', 2.5]] },
+  { id: 'splint', key: '', name: 'Splint', time: 3.5, uses: 2, steps: [['Brace', 3.5]] },
+  { id: 'surgical', key: '', name: 'Surgical kit', time: 10, uses: 2, steps: [['Clean', 3], ['Stitch', 4], ['Dress', 3]] },
 ];
 export const MED = Object.fromEntries(MEDS.map((m) => [m.id, m])) as Record<MedId, MedDef>;
 
@@ -94,3 +95,26 @@ export function apply(b: Body, id: MedId): string {
   return '';
 }
 export const NAMES: Record<Zone, string> = { head: 'head', thorax: 'chest', stomach: 'stomach', larm: 'left arm', rarm: 'right arm', lleg: 'left leg', rleg: 'right leg' };
+
+/** Why a med can't go on this body part (or null if it can). */
+export function cantTreat(b: Body, id: MedId, z: Zone): string | null {
+  const bl = b.bleeds.find((x) => x.zone === z);
+  if (id === 'painkillers') return null;
+  if (id === 'bandage') return bl && !bl.heavy ? null : bl ? 'Too heavy for a bandage' : 'Not bleeding';
+  if (id === 'tourniquet') return !LIMBS.includes(z) ? 'Arms and legs only' : bl?.heavy ? null : 'No heavy bleed here';
+  if (id === 'splint') return b.fractures.includes(z) ? null : 'Not broken';
+  if (id === 'surgical') return z === 'head' ? 'Not here' : b.hp[z] <= 0 || (bl?.heavy && !LIMBS.includes(z)) ? null : 'Nothing to operate on';
+  return null;
+}
+/** Apply a med to one body part. */
+export function treat(b: Body, id: MedId, z: Zone): string {
+  if (id === 'painkillers') { b.painkiller = 120; return 'Painkillers · 2 min'; }
+  if (id === 'bandage' || id === 'tourniquet') { b.bleeds = b.bleeds.filter((x) => x.zone !== z); return `${id === 'bandage' ? 'Bandaged' : 'Tourniquet on'} · ${NAMES[z]}`; }
+  if (id === 'splint') { b.fractures = b.fractures.filter((x) => x !== z); return `Splinted · ${NAMES[z]}`; }
+  if (id === 'surgical') {
+    b.bleeds = b.bleeds.filter((x) => x.zone !== z);
+    if (b.hp[z] <= 0) b.hp[z] = Math.round(ZONE_HP[z] * 0.35);
+    return `Patched up · ${NAMES[z]}`;
+  }
+  return '';
+}

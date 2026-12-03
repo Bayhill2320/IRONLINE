@@ -166,3 +166,34 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 .hud .nades { display: flex; gap: 12px; justify-content: flex-end; margin-top: 6px; font: 500 13px var(--head); letter-spacing: 0.06em; color: var(--dim); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
 .hud .nades .sel { color: var(--txt); } .hud .nades .sel.out { color: var(--dim); } .hud .nades .out { opacity: 0.4; }
 .flashed { position: fixed; inset: 0; background: #fff; pointer-events: none; opacity: 0; z-index: 2; }
+
+/* ---- in-raid screen · HEALTH tab (after the approved Inventory design) ---- */
+.healthmenu { position: fixed; inset: 0; display: none; padding: 36px 48px; box-sizing: border-box; color: var(--txt); font-family: var(--body);
+  background: rgba(10, 11, 12, 0.55); backdrop-filter: blur(8px) brightness(0.45) saturate(0.6); -webkit-backdrop-filter: blur(8px) brightness(0.45) saturate(0.6); z-index: 4; cursor: default; }
+.healthmenu.on { display: flex; flex-direction: column; gap: 28px; }
+.hm-tabs { display: flex; gap: 36px; align-items: flex-end; }
+.hm-tabs span { font: 400 20px var(--head); letter-spacing: 0.1em; padding-bottom: 6px; color: var(--dim); border-bottom: 2px solid transparent; cursor: pointer; }
+.hm-tabs span.on { color: var(--txt); border-bottom-color: var(--acc); }
+.hm-tabs em { margin-left: auto; font: 400 12px var(--body); font-style: normal; letter-spacing: 0.14em; color: var(--dim); }
+.hm-body { display: flex; gap: 48px; flex: 1; min-height: 0; }
+.hm-fig { width: 300px; display: flex; justify-content: center; padding-top: 20px; }
+.hm-fig [data-z] { cursor: pointer; transition: stroke 0.15s; } .hm-fig [data-z]:hover { stroke: #ECEAE4; }
+.hm-list { width: 460px; display: flex; flex-direction: column; gap: 6px; }
+.hm-list h3, .hm-meds h3 { margin: 0 0 6px; font: 500 24px var(--head); letter-spacing: 0.06em; }
+.hm-row { display: flex; gap: 12px; align-items: baseline; padding: 8px 10px; background: rgba(236, 234, 228, 0.035); border: 1px solid rgba(236, 234, 228, 0.09); font-size: 12px; letter-spacing: 0.06em; }
+.hm-row b { font: 500 15px var(--head); letter-spacing: 0.1em; width: 116px; white-space: nowrap; } .hm-row .hp { color: var(--mut); width: 64px; }
+.hm-hint { margin-top: 14px; font-size: 13px; color: var(--mut); line-height: 1.6; } .hm-hint b { color: var(--txt); font-weight: 500; }
+.hm-proc { margin-top: 14px; display: grid; grid-template-columns: 64px 1fr; grid-template-rows: auto auto auto; gap: 2px 16px; align-items: center; }
+.hm-proc small { grid-column: 1 / 3; font-size: 10px; letter-spacing: 0.14em; color: var(--dim); }
+.hm-proc b { grid-column: 1 / 3; font: 500 22px var(--head); letter-spacing: 0.06em; }
+.hm-proc svg { grid-row: 3 / 5; } .hm-proc span { font-size: 13px; color: var(--mut); } .hm-proc a { font-size: 12px; color: var(--acc); cursor: pointer; }
+.hm-meds { flex: 1; border-left: 1px solid rgba(236, 234, 228, 0.09); padding-left: 40px; display: flex; flex-direction: column; gap: 10px; }
+.hm-grid { display: grid; grid-template-columns: repeat(3, 120px); gap: 8px; }
+.hm-slot { height: 96px; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: rgba(236, 234, 228, 0.035); border: 1px solid rgba(236, 234, 228, 0.09); cursor: grab; touch-action: none; }
+.hm-slot:hover { border-color: var(--acc); } .hm-slot.out { opacity: 0.35; cursor: default; }
+.hm-slot i { position: absolute; right: 7px; top: 4px; font: 500 15px var(--head); font-style: normal; }
+.hm-slot span { font-size: 11px; color: var(--mut); }
+.hm-meds p { font-size: 12px; color: var(--dim); max-width: 400px; line-height: 1.6; }
+.hm-ghost { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 10; opacity: 0.9; filter: drop-shadow(0 2px 4px #000); }
+
+#ui.menu-open > .hud { opacity: 0 !important; }

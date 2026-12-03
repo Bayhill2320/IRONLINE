@@ -14,10 +14,12 @@ import { clearSight, Material, Solid, Target, traceShot } from '../sim/ballistic
 import { conditions, Conditions, Light, Weather, visibility, circleVisibility } from '../sim/vision';
 import { inRect, pointInPoly, Pt, Rect, wrapAngle } from '../sim/geom';
 import { Nav } from '../sim/nav';
-import { Agent, AIWorld, armAgent, hear, makeAgent, makeSquad, Role, Squad, think } from '../sim/ai';
-import { apply as applyMed, armsHurt, Body, cantUse, damage, felt, hitZone, legsHurt, MED, MedId, MEDS, NAMES, newBody, tick as tickBody, Zone, ZONE_HP, ZONES } from '../sim/medical';
+import { AI, Agent, AIWorld, armAgent, hear, makeAgent, makeSquad, Role, Squad, think } from '../sim/ai';
+import { apply as applyMed, armsHurt, Body, cantUse, damage, felt, hitZone, legsHurt, MED, MedId, MEDS, NAMES, newBody, tick as tickBody, treat, Zone, ZONE_HP, ZONES } from '../sim/medical';
 import { fragDamage, NADE, Nade, NadeKind, shielding, Smoke, smokeBlocks, smokeRadius, smokeRange, stepNade, throwNade } from '../sim/grenade';
 import { Lighting } from './lighting';
+import { reloadFrame, Rig, UpperFrame } from './rig';
+import { HealthMenu, Procedure } from '../ui/health';
 
 const PPM = 96, D2R = Math.PI / 180;
 const FWD = { stand: 40 * D2R, prone: 0 };          // the art faces 40° (standing) / 0° (prone)
@@ -38,7 +40,7 @@ interface Level {
 }
 export interface RaidResult { outcome: 'extracted' | 'kia' | 'mia' | 'quit'; place: string; time: number; shots: number; hits: number; kills: number; killedBy?: string; }
 interface Door { id: string; hx: number; hy: number; len: number; closed: number; open: number; ang: number; target: number; }
-interface Foe { a: Agent; s: Phaser.GameObjects.Image; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number; contact?: number }
+interface Foe { a: Agent; s: Rig; vis: number; stepAcc: number; blind: number; inside: number; ox: number; oy: number; contact?: number; flinch: number; throwT: number; px: number; py: number; vx: number; vy: number; dead: boolean }
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; c: number; size: number; }
 
 export class RaidScene extends Phaser.Scene {
@@ -49,7 +51,8 @@ export class RaidScene extends Phaser.Scene {
   private moveSolids: Rect[] = []; private solids: Solid[] = []; private doors: Door[] = []; private nav!: Nav;
   private windows: Level['windows'] = [];
   // drawing
-  private player!: Phaser.GameObjects.Image; private roofs: { img: Phaser.GameObjects.Image; inside: Rect }[] = []; private awnings: { img: Phaser.GameObjects.Image; under: Rect }[] = [];
+  private rig!: Rig; private hm!: HealthMenu; private flinchT = 0; private throwAnim = 9; private doorT = 0; private reloadTotal = 1; private magDropped = true;
+  private casings: { x: number; y: number; vx: number; vy: number; t: number; c: number; delay: number }[] = []; private roll = 0; private roofs: { img: Phaser.GameObjects.Image; inside: Rect }[] = []; private awnings: { img: Phaser.GameObjects.Image; under: Rect }[] = [];
   private canopies: { img: Phaser.GameObjects.Image; x: number; y: number; r: number }[] = [];
   private decals!: Phaser.GameObjects.Graphics; private doorG!: Phaser.GameObjects.Graphics; private fxg!: Phaser.GameObjects.Graphics; private smokeG!: Phaser.GameObjects.Graphics; private dbgG!: Phaser.GameObjects.Graphics;
   private particles: Particle[] = []; private tracers: { x0: number; y0: number; x1: number; y1: number; t: number; c: number }[] = [];
@@ -76,6 +79,7 @@ export class RaidScene extends Phaser.Scene {
     this.hud = new Hud(data.hudParent);
     this.xh = new Crosshair(data.hudParent);
     this.dbg = new Debug(data.hudParent);
+    this.hm = new HealthMenu(data.hudParent, () => ({ body: this.body, meds: this.meds }), (pr) => this.procDone(pr), (t) => this.say(t));
     this.flashed = document.createElement('div'); this.flashed.className = 'flashed overlay'; data.hudParent.prepend(this.flashed);
     this.loading = document.createElement('div'); this.loading.className = 'screen'; this.loading.style.background = '#050607';
     this.loading.innerHTML = '<p style="font:500 15px var(--head);letter-spacing:.3em;color:var(--mut)">MARLOW · MAIN STREET <span class="pct"></span></p>';
@@ -88,7 +92,7 @@ export class RaidScene extends Phaser.Scene {
     this.cond = conditions(this.light, this.weather);
     Object.assign(this, { foes: [], squads: [], particles: [], tracers: [], nades: [], smokes: [], roofs: [], awnings: [], canopies: [], body: newBody(), elapsed: 0, left: RAID_SECONDS, heat: 1,
       shots: 0, hitsDone: 0, kills: 0, extractT: 0, over: false, combat: false, paused: false, stance: 'stand', lean: 0, ads: 0, adsToggled: false, stam: 1, vx: 0, vy: 0,
-      torch: this.light === 'night', gi: 0, swapT: 0, hitFlash: 0, leanDir: 0, blind: 0, using: null, gHeld: -1, throwT: 0, nadeSel: 'frag' });
+      torch: this.light === 'night', casings: [], flinchT: 0, throwAnim: 9, doorT: 0, roll: 0, magDropped: true, gi: 0, swapT: 0, hitFlash: 0, leanDir: 0, blind: 0, using: null, gHeld: -1, throwT: 0, nadeSel: 'frag' });
     this.meds = Object.fromEntries(MEDS.map((m) => [m.id, m.uses])) as Record<MedId, number>;
     this.nadeInv = { frag: 2, smoke: 1, flash: 1 };
     this.guns = [new Gun(WEAPONS.hx4), new Gun(WEAPONS.p19)];
@@ -103,9 +107,12 @@ export class RaidScene extends Phaser.Scene {
       for (const a of L.awnings) this.load.image(a.img, `${B}img/${a.img}`);
     });
     this.load.json('marlow', B + 'marlow.json');
-    this.load.image('coalition', `${B}img/coalition.png`);
+    const sheet = { frameWidth: 160, frameHeight: 160 };
+    this.load.spritesheet('op_legs', `${B}img/anim/op_legs.png`, sheet); this.load.spritesheet('co_legs', `${B}img/anim/co_legs.png`, sheet);
+    this.load.spritesheet('co_up', `${B}img/anim/co_up.png`, sheet); this.load.image('co_dead', `${B}img/anim/co_dead.png`); this.load.image('co_prone', `${B}img/anim/co_prone.png`);
+    for (const g of Object.keys(WEAPONS)) this.load.spritesheet(`op_up_${g}`, `${B}img/anim/op_up_${g}.png`, sheet);
     for (let i = 0; i < 4; i++) this.load.image(`canopy_${i}`, `${B}img/canopy_${i}.png`);
-    for (const g of Object.keys(WEAPONS)) { this.load.image(`op_${g}`, `${B}img/op_${g}.png`); this.load.image(`op_${g}_prone`, `${B}img/op_${g}_prone.png`); }
+    for (const g of Object.keys(WEAPONS)) this.load.image(`op_${g}_prone`, `${B}img/op_${g}_prone.png`);
   }
 
   create() {
@@ -127,11 +134,11 @@ export class RaidScene extends Phaser.Scene {
       sq.members.forEach(([x, y, f], i) => {
         const roles: Role[] = ['point', 'flank', 'cover'];
         const a = armAgent(makeAgent(`${sq.id}${i}`, sq.id, roles[i % 3], x, y, f), i);
-        this.foes.push({ a, s: this.add.image(x * PPM, y * PPM, 'coalition').setDepth(10).setAlpha(0), vis: 0, stepAcc: 0, blind: 0, inside: -1, ox: x, oy: y });
+        this.foes.push({ a, s: new Rig(this, 'co_legs', 'co_up', 'co_prone', 10).setAlpha(0), vis: 0, stepAcc: 0, blind: 0, inside: -1, ox: x, oy: y, flinch: 0, throwT: 9, px: x, py: y, vx: 0, vy: 0, dead: false });
       });
     }
     [this.x, this.y] = L.player;
-    this.player = this.add.image(this.x * PPM, this.y * PPM, 'op_hx4').setDepth(11);
+    this.rig = new Rig(this, 'op_legs', 'op_up_hx4', 'op_hx4_prone', 11);
     this.fxg = this.add.graphics().setDepth(12);
     for (const r of L.roofs) this.roofs.push({ img: this.add.image(r.x * PPM, r.y * PPM, `roof_${r.id}`).setOrigin(0).setDepth(20), inside: r.inside });
     for (const a of L.awnings) this.awnings.push({ img: this.add.image(a.x * PPM, a.y * PPM, a.img).setOrigin(0).setDepth(20), under: a.under });
@@ -146,24 +153,26 @@ export class RaidScene extends Phaser.Scene {
     this.scale.on('resize', this.fit, this); cam.centerOn(this.x * PPM, this.y * PPM);
 
     const kb = this.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,G,B,ONE,TWO,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,BACKTICK') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,G,B,ONE,TWO,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,BACKTICK,TAB') as Record<string, Phaser.Input.Keyboard.Key>;
     this.keys.H.on('down', () => this.hud.toggle());
     this.keys.X.on('down', () => { if (this.gun.cycleMode()) { sfxReload('mode'); this.hudDirty = true; } else this.say(`${this.gun.def.name}: ${this.gun.def.modes[0].toLowerCase()} only`); });
     this.keys.C.on('down', () => this.setStance(this.stance === 'crouch' ? 'stand' : 'crouch'));
     this.keys.Z.on('down', () => this.setStance(this.stance === 'prone' ? 'crouch' : 'prone'));
-    this.keys.R.on('down', () => { if (this.swapT <= 0 && !this.using && this.gun.reload()) { sfxReload(this.gun.def.perShell ? 'shell' : 'mag'); this.hudDirty = true; } });
+    this.keys.R.on('down', () => { if (this.swapT <= 0 && !this.using && this.gun.reload()) { sfxReload(this.gun.def.perShell ? 'shell' : 'mag'); this.reloadTotal = this.gun.reloadLeft || 1; this.magDropped = !!this.gun.def.perShell; this.hudDirty = true; } });
     this.keys.T.on('down', () => { this.say(`${this.gun.def.name}: ${this.gun.check()}`); });
     this.keys.F.on('down', () => this.interact());
     this.keys.L.on('down', () => { this.torch = !this.torch; sfxClick(); });
     this.keys.B.on('down', () => { const ks: NadeKind[] = ['frag', 'smoke', 'flash']; this.nadeSel = ks[(ks.indexOf(this.nadeSel) + 1) % 3]; sfxReload('mode'); this.hudDirty = true; });
     this.keys.G.on('down', () => { if (this.nadeInv[this.nadeSel] > 0 && this.throwT <= 0 && !this.using) { this.gHeld = this.elapsed; sfxPin(); } else if (!this.nadeInv[this.nadeSel]) this.say(`No ${NADE[this.nadeSel].name.toLowerCase()}s left`); });
     this.keys.G.on('up', () => this.releaseNade());
-    ([['FOUR', 'bandage'], ['FIVE', 'tourniquet'], ['SIX', 'splint'], ['SEVEN', 'painkillers'], ['EIGHT', 'surgical']] as [string, MedId][])
-      .forEach(([k, id]) => this.keys[k].on('down', () => this.useMed(id)));
+    this.keys.FOUR.on('down', () => this.useMed('bandage')); this.keys.SEVEN.on('down', () => this.useMed('painkillers'));
+    for (const k of ['FIVE', 'SIX', 'EIGHT']) this.keys[k].on('down', () => this.say('Tourniquets, splints and surgery: open Health (Tab)'));
+    kb.addCapture('TAB');
+    this.keys.TAB.on('down', () => { if (this.over || this.paused) return; this.cancelMed(); this.hm.toggle(); this.adsToggled = false; });
     const lean = (d: number) => { if (settings.leanToggle) this.leanDir = this.leanDir === d ? 0 : d; };
     this.keys.Q.on('down', () => lean(-1)); this.keys.E.on('down', () => lean(1));
     this.keys.ONE.on('down', () => this.swapTo(0)); this.keys.TWO.on('down', () => this.swapTo(1));
-    this.keys.ESC.on('down', () => this.togglePause());
+    this.keys.ESC.on('down', () => { if (this.hm.open) this.hm.toggle(false); else this.togglePause(); });
     this.keys.BACKTICK.on('down', () => this.dbg.toggle());
     this.input.mouse?.disableContextMenu();
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => { if (p.rightButtonDown() && settings.adsToggle) this.adsToggled = !this.adsToggled; });
@@ -180,7 +189,7 @@ export class RaidScene extends Phaser.Scene {
     if (settings.exploreMusic) playMusic(EXPLORE_TRACKS, { volume: 0.45, fade: 6000 }); else stopMusic(2000);
     (window as unknown as { __raid?: RaidScene }).__raid = this;   // handy for automated playtests
     this.events.once('shutdown', () => {
-      [this.hud, this.xh, this.blood, this.dbg].forEach((u) => u.destroy()); this.flashed.remove(); this.loading.remove();
+      [this.hud, this.xh, this.blood, this.dbg, this.hm].forEach((u) => u.destroy()); this.flashed.remove(); this.loading.remove();
       this.bus.clear(); this.scale.off('resize', this.fit, this); this.lit.destroy();
     });
   }
@@ -225,14 +234,14 @@ export class RaidScene extends Phaser.Scene {
     if (i === this.gi || this.swapT > 0) return;
     this.cancelMed(); this.gi = i; this.swapT = i === 1 ? 0.45 : 0.7; sfxReload('mode'); this.updateSprite(); this.hudDirty = true;
   }
-  private updateSprite() { this.player.setTexture(`op_${this.gun.def.id}${this.stance === 'prone' ? '_prone' : ''}`); }
+  private updateSprite() { this.rig.setUpper(`op_up_${this.gun.def.id}`); this.rig.setProne(`op_${this.gun.def.id}_prone`); }
   private doorMid(d: Door): Pt { return [d.hx + Math.cos(d.closed) * d.len / 2, d.hy + Math.sin(d.closed) * d.len / 2]; }
   private interact() {
     let best: Door | null = null, bd = 1.4;
     for (const d of this.doors) { const [mx, my] = this.doorMid(d), dd = Math.hypot(this.x - mx, this.y - my); if (dd < bd) { bd = dd; best = d; } }
     if (best) {
       const isOpen = Math.abs(wrapAngle(best.target - best.closed)) > 0.1;
-      best.target = isOpen ? best.closed : best.open; sfxDoor(!isOpen); this.bus.emit('door', { id: best.id, open: !isOpen });
+      best.target = isOpen ? best.closed : best.open; sfxDoor(!isOpen); this.doorT = 0.45; this.bus.emit('door', { id: best.id, open: !isOpen });
       this.enemiesHear(best.hx, best.hy, 6, 'step'); return;
     }
     if (Math.hypot(this.x - this.L.rack[0], this.y - this.L.rack[1]) < 1.6) {
@@ -271,6 +280,11 @@ export class RaidScene extends Phaser.Scene {
     const why = cantUse(this.body, id); if (why) return this.say(why);
     this.using = { id, t: 0 }; sfxMed('rip'); this.hudDirty = true;
   }
+  /** A health-menu treatment finished. */
+  private procDone(pr: Procedure) {
+    this.meds[pr.id]--; sfxMed('done');
+    const msg = treat(this.body, pr.id, pr.zone); if (msg) this.say(msg); this.refreshBody(); this.hudDirty = true;
+  }
   private cancelMed(msg?: string) { if (!this.using) return; this.using = null; if (msg) this.say(msg); this.hudDirty = true; }
 
   // ------------------------------------------------------------------ grenades
@@ -281,7 +295,7 @@ export class RaidScene extends Phaser.Scene {
     const p = this.input.activePointer, [vx0, vy0] = this.viewOrigin(), under = held < 0.25;
     const tx = under ? vx0 + Math.cos(this.facing) * 5 : p.worldX / PPM, ty = under ? vy0 + Math.sin(this.facing) * 5 : p.worldY / PPM;
     this.nades.push(throwNade(this.nadeSel, vx0, vy0, tx, ty, 'player', under || this.stance === 'prone'));
-    this.nadeInv[this.nadeSel]--; this.throwT = 0.6; sfxToss(); this.hudDirty = true;
+    this.nadeInv[this.nadeSel]--; this.throwT = 0.6; this.throwAnim = 0; sfxToss(); this.hudDirty = true;
     if (!this.nadeInv[this.nadeSel]) { const k = (['frag', 'smoke', 'flash'] as NadeKind[]).find((q) => this.nadeInv[q] > 0); if (k) this.nadeSel = k; }
   }
   private explode(n: Nade) {
@@ -338,7 +352,7 @@ export class RaidScene extends Phaser.Scene {
     const mx = vx0 + Math.cos(this.facing) * 0.75, my = vy0 + Math.sin(this.facing) * 0.75;
     sfxGun({ power: d.damage > 60 ? 1.4 : d.damage > 40 ? 1.15 : d.pellets > 1 ? 1.3 : d.damage > 30 ? 1 : 0.7, suppressed: d.suppressed, shotgun: d.pellets > 1 });
     this.bus.emit('shot', { x: mx, y: my, loud: d.loud, by: 'player', gun: d.id });
-    this.kick = d.kick; this.flash = d.suppressed ? 0.03 : 0.06;
+    this.kick = d.kick; this.flash = d.suppressed ? 0.03 : 0.06; this.roll += (this.rand() - 0.5) * d.kick * 0.012;
     this.cameras.main.shake(70, d.shake * settings.shake * (1 - 0.4 * this.ads));
     if (this.shots % 15 === 0) { this.heat = Math.min(5, this.heat + 1); this.hud.heat(this.heat); }
     const targets: Target[] = this.foes.filter((f) => f.a.alive).map((f) => ({ id: f.a.id, x: f.a.x, y: f.a.y, r: 0.28, lowCover: f.a.stance === 'crouch' }));
@@ -357,7 +371,9 @@ export class RaidScene extends Phaser.Scene {
         if (t > 0 && t < tr.end && Math.abs(-(f.a.x - mx) * Math.sin(a) + (f.a.y - my) * Math.cos(a)) < 1.5) hear(f.a, this.squadOf(f.a), mx, my, 'shot', this.aiWorld());
       }
     }
-    this.decals.fillStyle(0xc4a048, 1).fillRect((this.x + Math.cos(this.facing + 1.7) * 0.45 + (this.rand() - 0.5) * 0.4) * PPM, (this.y + Math.sin(this.facing + 1.7) * 0.45 + (this.rand() - 0.5) * 0.4) * PPM, 6, 2);
+    // brass (or a red shell after the pump) flies out to the right and lands
+    const ea = this.facing + 1.6 + (this.rand() - 0.5) * 0.6, es = 2.2 + this.rand() * 1.6;
+    this.casings.push({ x: this.x + Math.cos(this.facing) * 0.3, y: this.y + Math.sin(this.facing) * 0.3, vx: Math.cos(ea) * es, vy: Math.sin(ea) * es, t: 0.35, c: d.pellets > 1 ? 0x9a2a20 : 0xc4a048, delay: d.pellets > 1 ? 0.3 : 0 });
     this.startCombat();
   }
   private hurtFoe(f: Foe, dmg: number, hx: number, hy: number, a: number, blast: boolean, pen = 0.7) {
@@ -365,11 +381,13 @@ export class RaidScene extends Phaser.Scene {
     let dealt = blast ? dmg : dmg * (zone === 'head' ? 3 : zone === 'limb' ? 0.65 : 1);
     if (!blast && zone === 'thorax' && this.rand() < 0.7 && pen < 0.8) dealt = 6;   // Coalition heavy armour plate
     f.a.hp -= dealt; f.a.aware = Math.max(f.a.aware, 1);
+    f.flinch = 0.22; f.a.cool = Math.max(f.a.cool, 0.3);                         // knocked off aim for a moment
+    const kb = Math.min(0.35, dealt / 120); [f.a.x, f.a.y] = this.collide(f.a.x + Math.cos(a) * kb, f.a.y + Math.sin(a) * kb, 0.24);
     if (f.a.state !== 'combat') hear(f.a, this.squadOf(f.a), this.x, this.y, 'shot', this.aiWorld());
     sfxFlesh(); this.bleedFx(hx, hy, a, dealt > 10 ? 10 : 3);
     if (f.a.hp <= 0 && f.a.alive) {
       f.a.alive = false; f.a.state = 'dead'; this.kills++; this.heat = Math.min(5, this.heat + 1); this.hud.heat(this.heat);
-      f.s.setTint(0x6a6a6a);
+      f.dead = true; f.s.kill('co_dead', f.a.x + Math.cos(a) * 0.3, f.a.y + Math.sin(a) * 0.3, a + Math.PI);
       this.decals.fillStyle(0x4a0f0c, 0.85).fillEllipse(f.a.x * PPM + 14, f.a.y * PPM + 8, 70, 46);
     }
   }
@@ -420,7 +438,7 @@ export class RaidScene extends Phaser.Scene {
   private takeHit(dmg: number, by: string, blast = false) {
     const zone = hitZone(this.rand());
     this.hitFlash = Math.min(0.8, this.hitFlash + 0.55); this.cameras.main.shake(140, 0.006 * settings.shake);
-    sfxFlesh(); this.cancelMed('Treatment interrupted');
+    sfxFlesh(); this.cancelMed('Treatment interrupted'); this.hm.interrupt(); this.flinchT = 0.2; this.roll -= 0.12;
     if (!blast && zone === 'thorax' && this.rand() < 0.72) { damage(this.body, 'thorax', 4, this.rand, { bleed: 0 }); this.say('Plate took it'); }   // class 4 plate
     else damage(this.body, zone, dmg, this.rand, { bleed: blast ? 0.8 : 0.65 });
     this.killedBy = by; this.refreshBody();
@@ -459,11 +477,12 @@ export class RaidScene extends Phaser.Scene {
 
     // --- input → intent
     let ix = (k.D.isDown ? 1 : 0) - (k.A.isDown ? 1 : 0), iy = (k.S.isDown ? 1 : 0) - (k.W.isDown ? 1 : 0);
+    const menu = this.hm.open, adsWanted = (settings.adsToggle ? this.adsToggled : p.rightButtonDown()) && this.gHeld < 0 && !menu;
+    if (menu && this.hm.holding) { ix = 0; iy = 0; }
     const il = Math.hypot(ix, iy); if (il) { ix /= il; iy /= il; }
-    const adsWanted = (settings.adsToggle ? this.adsToggled : p.rightButtonDown()) && this.gHeld < 0;
     const legs = legsHurt(b), pain = felt(b);
     if (k.SHIFT.isDown && il > 0 && this.stance === 'crouch') this.setStance('stand');   // sprinting stands you up
-    const running = k.SHIFT.isDown && il > 0 && this.stance === 'stand' && this.stam > 0.05 && !legs && !adsWanted && !this.using;
+    const running = k.SHIFT.isDown && il > 0 && this.stance === 'stand' && this.stam > 0.05 && !legs && !adsWanted && !this.using && !menu;
     if (k.SHIFT.isDown && il > 0 && legs && this.noteT <= 0) this.say('Leg injured · can\'t run');
     if (running) this.lastRun = this.elapsed;
     this.ads += ((adsWanted && !running && this.swapT <= 0 ? 1 : 0) - this.ads) * Math.min(1, (dt / this.gun.def.adsTime) * 2.2);
@@ -473,7 +492,7 @@ export class RaidScene extends Phaser.Scene {
 
     // --- movement with weight: speed up and slow down over time, never instant
     const base = this.stance === 'prone' ? 0.45 : this.stance === 'crouch' ? 0.9 : running ? 4.3 : 1.55;
-    const maxV = base * this.gun.def.speed * (1 - 0.45 * this.ads) * (legs ? 0.6 : 1) * (1 - 0.25 * pain) * (this.stanceT > 0 ? 0.3 : 1) * (this.using ? 0.5 : 1);
+    const maxV = base * this.gun.def.speed * (1 - 0.45 * this.ads) * (legs ? 0.8 : 1) * (1 - 0.12 * pain) * (this.stanceT > 0 ? 0.3 : 1) * (this.using || menu ? 0.5 : 1);
     const accel = il ? (running ? 4.5 : 6) : 9;
     this.vx += (ix * maxV - this.vx) * Math.min(1, dt * accel); this.vy += (iy * maxV - this.vy) * Math.min(1, dt * accel);
     this.stam = Phaser.Math.Clamp(this.stam + (running ? -0.11 : 0.07 * (1 - pain * 0.5)) * dt, 0, 1); this.hud.stamina(this.stam);
@@ -491,26 +510,52 @@ export class RaidScene extends Phaser.Scene {
     }
 
     // --- aim: the body turns toward the cursor at a limited rate (heavier guns turn slower)
-    this.aim = Math.atan2(p.worldY / PPM - this.y, p.worldX / PPM - this.x);
+    if (!menu) this.aim = Math.atan2(p.worldY / PPM - this.y, p.worldX / PPM - this.x);
     const turn = 520 * D2R * this.gun.def.turn * (1 - 0.35 * this.ads) * (this.stance === 'prone' ? 0.45 : 1) * dt;
     this.facing += Phaser.Math.Clamp(wrapAngle(this.aim - this.facing), -turn, turn);
-    const sway = (this.stam < 0.3 ? 2 : 1) * (armsHurt(b) ? 1.6 : 1) * (1 + pain * 1.5) * (1 - 0.6 * this.ads) * 0.006;
+    const sway = (this.stam < 0.3 ? 2 : 1) * (armsHurt(b) ? 1.25 : 1) * (1 + pain * 0.8) * (1 - 0.6 * this.ads) * 0.006;
     this.facing += Math.sin(this.elapsed * 1.3) * sway * dt * 6;
     this.kick = Math.max(0, this.kick - dt * 60);
     const [vx0, vy0] = this.viewOrigin();
-    const fwd = this.stance === 'prone' ? FWD.prone : FWD.stand;
-    const bob = speed > 0.2 && this.stance !== 'prone' ? Math.sin(this.elapsed * (running ? 11 : 7)) * (running ? 3 : 1.2) : 0;
-    this.player.setPosition(vx0 * PPM - Math.cos(this.facing) * this.kick, vy0 * PPM - Math.sin(this.facing) * this.kick + bob)
-      .setRotation(this.facing - fwd + this.lean * 0.12);
+    const bob = speed > 0.2 && this.stance !== 'prone' ? Math.sin(this.elapsed * (running ? 11 : 7)) * (running ? 2 : 0.8) : 0;
+    this.roll *= Math.max(0, 1 - dt * 9); this.flinchT -= dt; this.throwAnim += dt; this.doorT -= dt;
+    // which upper-body frame: hit > throw > meds > reload > door > idle
+    let up: UpperFrame = 'idle';
+    const gr = this.gun;
+    if (this.flinchT > 0) up = 'flinch';
+    else if (this.gHeld >= 0) up = 'th1';
+    else if (this.throwAnim < 0.12) up = 'th2';
+    else if (this.throwAnim < 0.45) up = 'th3';
+    else if (this.using || (menu && this.hm.holding)) up = Math.floor(this.elapsed * 2.5) % 2 ? 'med1' : 'med2';
+    else if (gr.reloading) up = reloadFrame(gr.def.perShell ? (gr.shellTimer / gr.def.perShell) : 1 - gr.reloadLeft / this.reloadTotal, !!gr.def.perShell);
+    else if (this.doorT > 0) up = 'door';
+    this.rig.update({ x: vx0, y: vy0, facing: this.facing, vx: this.vx, vy: this.vy, stance: this.stance, running, upper: up, kick: this.kick,
+      roll: this.lean * 0.12 + this.roll, bob }, dt);
+    // a mag hits the floor partway through a reload
+    if (gr.reloading && !this.magDropped && 1 - gr.reloadLeft / this.reloadTotal > 0.3) {
+      this.magDropped = true; const ma = this.facing - 0.9;
+      this.decals.fillStyle(0x2a2a28, 1).fillRect((this.x + Math.cos(ma) * 0.45) * PPM - 6, (this.y + Math.sin(ma) * 0.45) * PPM - 3, 14, 6);
+      sfxClunk(0, 0);
+    }
 
     // --- shooting
-    this.trigger = p.leftButtonDown();
+    this.trigger = p.leftButtonDown() && !menu;
     const g = this.gun;
     if (this.trigger && (g.mode === 'AUTO' || !this.triggerWas)) this.fire();
     this.triggerWas = this.trigger;
     const wasReloading = g.reloading, rounds = g.loaded.rounds, shellT = g.shellTimer;
     g.update(dt, this.trigger);
     if (wasReloading !== g.reloading || rounds !== g.loaded.rounds) this.hudDirty = true;
+    if (wasReloading && !g.reloading && !g.def.perShell) { this.kick = 4; this.roll += 0.05; cam.shake(60, 0.0012 * settings.shake); sfxReload('mode'); }   // the slap that seats the mag
+    this.hm.update(dt);
+    // sprinting into a closed door bangs it open (loud)
+    if (running) for (const d of this.doors) {
+      const [mx, my] = this.doorMid(d), dd = Math.hypot(this.x - mx, this.y - my);
+      if (dd < 0.9 && Math.abs(wrapAngle(d.target - d.closed)) < 0.1 && Math.abs(wrapAngle(Math.atan2(my - this.y, mx - this.x) - Math.atan2(this.vy, this.vx))) < 0.9) {
+        d.target = d.open; d.ang += (d.open - d.closed) * 0.35; sfxDoor(true); sfxImpact('door', 0); cam.shake(90, 0.003 * settings.shake); this.doorT = 0.3;
+        this.enemiesHear(d.hx, d.hy, 12, 'step');
+      }
+    }
     if (g.def.perShell && shellT > 0 && g.shellTimer > shellT) sfxReload('shell');
 
     // --- meds in progress
@@ -585,7 +630,7 @@ export class RaidScene extends Phaser.Scene {
     // --- effects + crosshair (the ADS lines close in as you steady)
     this.drawEffects(dt, vx0, vy0);
     const sc = this.spreadCtx(), now = g.spread(sc), best = g.spread({ ...sc, ads: 1, speed: 0, running: false }) - g.bloom * 0.55;
-    this.xh.set(p.x, p.y, (now - best) / Math.max(0.15, best * 2.5), this.ads > 0.6);
+    this.xh.set(p.x, p.y, (now - best) / Math.max(0.15, best * 2.5), this.ads > 0.6, !this.hm.open);
     // --- HUD
     if (this.noteT > 0) { this.noteT -= dt; if (this.noteT <= 0) { this.note = ''; this.hudDirty = true; } }
     if (this.hudDirty) {
@@ -626,7 +671,7 @@ export class RaidScene extends Phaser.Scene {
         f.vis += ((visible ? 1 : 0) - f.vis) * Math.min(1, dt * 10);
         const inB = this.roofs.findIndex((r) => inRect(a.x, a.y, r.inside));
         f.s.setAlpha(f.vis).setDepth(inB >= 0 && visible && !inRect(this.x, this.y, this.roofs[inB].inside) ? 21 : 10);
-        if (!a.alive) { f.s.setPosition(a.x * PPM, a.y * PPM); continue; }
+        if (!a.alive) continue;
         f.blind = Math.max(0, f.blind - dt);
         // what they sense
         const dx = vx0 - a.x, dy = vy0 - a.y, dist = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
@@ -676,11 +721,16 @@ export class RaidScene extends Phaser.Scene {
             }
           }
         }
-        f.s.setPosition(a.x * PPM, a.y * PPM).setRotation(a.facing - FWD.stand).setScale(a.stance === 'crouch' ? 0.92 : 1);
+        // animate: legs from how far they actually moved, upper body from what they're doing
+        f.vx += ((a.x - f.px) / dt - f.vx) * Math.min(1, dt * 12); f.vy += ((a.y - f.py) / dt - f.vy) * Math.min(1, dt * 12); f.px = a.x; f.py = a.y;
+        f.flinch -= dt; f.throwT += dt;
+        const fup: UpperFrame = f.flinch > 0 ? 'flinch' : f.throwT < 0.15 ? 'th2' : f.throwT < 0.45 ? 'th3' : a.reloadT > 0 ? reloadFrame(1 - a.reloadT / AI.reload) : 'idle';
+        f.s.update({ x: a.x, y: a.y, facing: a.facing, vx: f.vx, vy: f.vy, stance: a.stance, running: Math.hypot(f.vx, f.vy) > 2.6, upper: fup,
+          kick: it.fire ? 3 : 0, roll: f.flinch > 0 ? -0.15 : 0, bob: 0 }, dt);
         if (it.fire) this.foeFire(f, vx0, vy0, dist);
         if (it.throwAt) {
           const n = throwNade('frag', a.x, a.y, it.throwAt[0] + (this.rand() - 0.5) * 3, it.throwAt[1] + (this.rand() - 0.5) * 3, a.id);
-          this.nades.push(n); sfxToss(dist, Phaser.Math.Clamp((a.x - this.x) / 12, -1, 1));
+          this.nades.push(n); f.throwT = 0; sfxToss(dist, Phaser.Math.Clamp((a.x - this.x) / 12, -1, 1));
         }
         if (a.state === 'combat') this.startCombat();
       }
@@ -734,6 +784,13 @@ export class RaidScene extends Phaser.Scene {
     this.lit.rain(g, dt, this.roofs.map((r) => r.inside));
     this.tracers = this.tracers.filter((t) => (t.t -= dt) > 0);
     for (const t of this.tracers) g.lineStyle(2, t.c, Math.min(1, t.t * 20)).lineBetween(t.x0 * PPM, t.y0 * PPM, t.x1 * PPM, t.y1 * PPM);
+    for (const c of this.casings) {
+      if (c.delay > 0) { c.delay -= dt; continue; }
+      c.t -= dt; c.x += c.vx * dt; c.y += c.vy * dt; c.vx *= 0.9; c.vy *= 0.9;
+      g.fillStyle(c.c, 1).fillRect(c.x * PPM - 3, c.y * PPM - 1 - Math.sin(Math.max(0, c.t) / 0.35 * Math.PI) * 10, 6, 3);
+      if (c.t <= 0) this.decals.fillStyle(c.c, 1).fillRect(c.x * PPM - 3, c.y * PPM - 1, 6, 3);
+    }
+    this.casings = this.casings.filter((c) => c.t > 0 || c.delay > 0);
     this.particles = this.particles.filter((q) => (q.life -= dt) > 0);
     for (const q of this.particles) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= 0.92; q.vy *= 0.92; g.fillStyle(q.c, q.life / q.max).fillCircle(q.x * PPM, q.y * PPM, q.size * (q.c === 0xffd27a ? 1 : 1 + (1 - q.life / q.max))); }
     if (this.flash > 0) {
