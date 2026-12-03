@@ -6,6 +6,9 @@ import { Pt, rayRect, wrapAngle } from './geom';
 import { Solid } from './ballistics';
 
 export type AIState = 'patrol' | 'investigate' | 'combat' | 'search' | 'dead';
+export type Fac = 'coalition' | 'militia' | 'drifter';
+/** What a quiet group is doing when nobody's shooting: a smoke break, digging, carrying supplies, a lazy stroll. */
+export type Busy = 'smoke' | 'dig' | 'supply' | 'stroll';
 export type Role = 'point' | 'flank' | 'cover';
 export interface Known { x: number; y: number; t: number }
 
@@ -19,13 +22,21 @@ export interface Agent {
   cover: Pt | null; coverT: number; peek: boolean; peekT: number;
   cool: number; burst: number; mag: number; reloadT: number;
   searchUntil: number; grenades: number; lastSeen: number; thinkT: number; lookT: number; lookA: number;
+  lv: number;                               // floor: 0 ground, 1 upstairs, -1 basement
+  rooms: Pt[];                              // rooms still to clear while searching a building
 }
-export interface Squad { id: string; patrol: Pt[]; patrolIdx: number; alert: number; known: Known | null; radio: { k: Known; at: number } | null; flankSide: number; nadeT: number }
+export interface Squad {
+  id: string; patrol: Pt[]; patrolIdx: number; alert: number; known: Known | null; radio: { k: Known; at: number; hot: boolean } | null; flankSide: number; nadeT: number;
+  fac: Fac; busy?: Busy; post?: Pt;
+  dwell?: number; waitUntil?: number; oneWay?: boolean;     // drifters: stop at each stop (to loot), the last stop is their way out
+  sentry?: boolean;                                        // holds its post instead of walking the route (night)
+}
 
 /** What one soldier perceives this frame (worked out by the scene: line of sight, light, your stance and movement). */
 export interface Sense { sees: boolean; px: number; py: number; gain: number }
 export interface Intent { move: Pt | null; speed: number; face: number | null; stance: 'stand' | 'crouch'; fire: boolean; throwAt: Pt | null }
-export interface AIWorld { nav: Nav; solids: Solid[]; time: number; rand: () => number }
+export type NavLike = Pick<Nav, 'walkable' | 'nearest' | 'path'>;
+export interface AIWorld { nav: NavLike; solids: Solid[]; time: number; rand: () => number }
 
 export const AI = {
   walk: 1.3, alertWalk: 1.9, run: 3.6, burstGap: 0.11, mag: 30, reload: 2.6,
@@ -34,12 +45,12 @@ export const AI = {
 export function makeAgent(id: string, squad: string, role: Role, x: number, y: number, facingDeg: number): Agent {
   return { id, squad, role, x, y, facing: facingDeg * Math.PI / 180, hp: 100, alive: true, state: 'patrol', aware: 0, stance: 'stand',
     path: [], goal: null, repathT: 0, lastKnown: null, investigate: null, investigateT: 0, cover: null, coverT: 0, peek: true, peekT: 0,
-    cool: 0, burst: 0, mag: AI.mag, reloadT: 0, searchUntil: 0, grenades: 1, lastSeen: -99, thinkT: 0, lookT: 0, lookA: 0 };
+    cool: 0, burst: 0, mag: AI.mag, reloadT: 0, searchUntil: 0, grenades: 1, lastSeen: -99, thinkT: 0, lookT: 0, lookA: 0, lv: 0, rooms: [] };
 }
 /** Only some soldiers carry a frag. */
 export function armAgent(a: Agent, i: number) { a.grenades = i % 2 === 0 ? 1 : 0; return a;
 }
-export function makeSquad(id: string, patrol: Pt[]): Squad { return { id, patrol, patrolIdx: 0, alert: 0, known: null, radio: null, flankSide: 1, nadeT: -99 }; }
+export function makeSquad(id: string, patrol: Pt[], fac: Fac = 'coalition'): Squad { return { id, patrol, patrolIdx: 0, alert: 0, known: null, radio: null, flankSide: 1, nadeT: -99, fac }; }
 
 /** Is a soldier at p protected from a shot coming from `from` (crouched)? Brick, cars and low furniture count. */
 export function covered(solids: Solid[], from: Pt, p: Pt, near = 1.8): boolean {
@@ -93,7 +104,8 @@ export function findCover(w: AIWorld, a: Agent, threat: Pt, maxR = 9): Pt | null
 function setGoal(w: AIWorld, a: Agent, g: Pt | null) {
   if (!g) { a.goal = null; a.path = []; return; }
   if (a.goal && Math.hypot(a.goal[0] - g[0], a.goal[1] - g[1]) < 0.6 && a.path.length) return;
-  a.goal = g; a.path = w.nav.path(a.x, a.y, g[0], g[1]) ?? [];
+  // no route found (too far for the search, or blocked): head straight for it and slide along whatever's in the way
+  a.goal = g; a.path = w.nav.path(a.x, a.y, g[0], g[1]) ?? (Math.hypot(g[0] - a.x, g[1] - a.y) > 0.5 ? [g] : []);
 }
 function nextStep(a: Agent): Pt | null {
   while (a.path.length && Math.hypot(a.path[0][0] - a.x, a.path[0][1] - a.y) < 0.35) a.path.shift();
@@ -102,16 +114,23 @@ function nextStep(a: Agent): Pt | null {
 const dist = (a: { x: number; y: number }, p: Pt | Known) => Math.hypot((Array.isArray(p) ? p[0] : p.x) - a.x, (Array.isArray(p) ? p[1] : p.y) - a.y);
 
 /** A sound reached this soldier: gunfire, a sprint, glass, a grenade. */
-export function hear(a: Agent, sq: Squad, x: number, y: number, kind: 'shot' | 'step' | 'glass' | 'boom', w: AIWorld) {
+export function hear(a: Agent, sq: Squad, x: number, y: number, kind: 'shot' | 'step' | 'glass' | 'boom' | 'animal', w: AIWorld) {
   if (!a.alive) return;
+  if (kind === 'animal') {
+    // birds lifting off or a dog barking: a glance that way; sometimes someone wanders over to check
+    if (a.state === 'combat' || a.state === 'search') return;
+    a.lookA = Math.atan2(y - a.y, x - a.x); a.lookT = 2.5; a.aware = Math.max(a.aware, 0.2);
+    if (a.state === 'patrol' && w.rand() < 0.45) { a.state = 'investigate'; a.investigate = w.nav.nearest(x + (w.rand() - 0.5) * 8, y + (w.rand() - 0.5) * 8, 6) ?? [x, y]; a.investigateT = 0; }
+    return;
+  }
   const err = kind === 'shot' ? 3 : 5, p: Pt = [x + (w.rand() - 0.5) * err, y + (w.rand() - 0.5) * err];
   if (a.state === 'combat') { if (!a.lastKnown || w.time - a.lastKnown.t > 1.5) a.lastKnown = { x: p[0], y: p[1], t: w.time }; return; }
   if (kind === 'shot' && dist(a, p) < 30) { a.state = 'combat'; a.lastKnown = { x: p[0], y: p[1], t: w.time }; a.aware = Math.max(a.aware, 0.6); sq.alert = Math.max(sq.alert, 1); }
   else { a.state = 'investigate'; a.investigate = p; a.investigateT = 0; a.aware = Math.max(a.aware, 0.35); }
-  radio(sq, { x: p[0], y: p[1], t: w.time }, w.time + 1.0);
+  radio(sq, { x: p[0], y: p[1], t: w.time }, w.time + 1.0, kind === 'shot' || kind === 'boom');
 }
 /** Call it in: newer info replaces older, but a pending call is never pushed back. */
-function radio(sq: Squad, k: Known, at: number) { sq.radio = { k: { ...k }, at: sq.radio ? Math.min(sq.radio.at, at) : at }; }
+function radio(sq: Squad, k: Known, at: number, hot = true) { sq.radio = { k: { ...k }, at: sq.radio ? Math.min(sq.radio.at, at) : at, hot: hot || !!sq.radio?.hot }; }
 
 /** One soldier's thinking for this frame. */
 export function think(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld, dt: number): Intent {
@@ -126,13 +145,16 @@ export function think(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld,
     if (a.aware >= 1) {
       if (a.state !== 'combat' || w.time - a.lastSeen > 2) a.cool = Math.max(a.cool, 0.6 + w.rand() * 0.5);   // reaction time
       a.state = 'combat'; a.lastSeen = w.time; a.lastKnown = { x: s.px, y: s.py, t: w.time };
-      sq.alert = 1; radio(sq, a.lastKnown, w.time + 0.8);
+      sq.alert = 1; radio(sq, a.lastKnown, w.time + 0.8, true);
     } else if (a.aware > 0.35 && a.state === 'patrol') { a.state = 'investigate'; a.investigate = [s.px, s.py]; a.investigateT = 0; }
   } else a.aware = Math.max(a.state === 'combat' ? 0.9 : 0, a.aware - dt * 0.15);
   // squad radio: a call-out reaches the others after a short delay
   if (sq.radio && w.time >= sq.radio.at) {
-    sq.known = sq.radio.k; sq.radio = null;
-    for (const m of mates) if (m.alive && m.state !== 'combat') { m.state = 'combat'; m.lastKnown = { ...sq.known! }; m.aware = Math.max(m.aware, 0.6); }
+    const hot = sq.radio.hot; sq.known = sq.radio.k; sq.radio = null;
+    for (const m of mates) if (m.alive && m.state !== 'combat') {
+      if (hot) { m.state = 'combat'; m.lastKnown = { ...sq.known! }; m.aware = Math.max(m.aware, 0.6); }
+      else if (m.state === 'patrol') { m.state = 'investigate'; m.investigate = [sq.known!.x, sq.known!.y]; m.investigateT = 0; m.aware = Math.max(m.aware, 0.3); }
+    }
   }
 
   if (a.state === 'combat') return combat(a, sq, mates, s, w, dt, it);
@@ -148,8 +170,15 @@ export function think(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld,
     it.speed = AI.alertWalk;
     if (w.time > a.searchUntil) { a.state = 'patrol'; a.lastKnown = null; a.aware = 0; return it; }
     if (!a.goal || dist(a, a.goal) < 1 || !a.path.length) {
-      const c = a.lastKnown ?? { x: a.x, y: a.y }, g = w.nav.nearest(c.x + (w.rand() - 0.5) * 18, c.y + (w.rand() - 0.5) * 18);
-      setGoal(w, a, g);
+      if (a.rooms.length) {
+        // clearing a building: room by room, pausing in each doorway to look
+        if (a.goal && dist(a, a.goal) < 1) { a.investigateT += dt; look(a, w, dt, it); it.stance = 'crouch'; if (a.investigateT < 1.6) return it; }
+        a.investigateT = 0; const r = a.rooms.shift()!; setGoal(w, a, w.nav.nearest(r[0], r[1], 2) ?? r);
+        a.searchUntil = Math.max(a.searchUntil, w.time + 12);
+      } else {
+        const c = a.lastKnown ?? { x: a.x, y: a.y }, g = w.nav.nearest(c.x + (w.rand() - 0.5) * 18, c.y + (w.rand() - 0.5) * 18);
+        setGoal(w, a, g);
+      }
     }
     it.move = nextStep(a); if (!it.move) look(a, w, dt, it);
     return it;
@@ -157,9 +186,20 @@ export function think(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld,
   // patrol: the first living member leads the route, the rest follow in a loose file
   const living = mates.filter((m) => m.alive), lead = living[0];
   it.speed = sq.alert ? AI.alertWalk * 0.85 : AI.walk;
+  if (!sq.alert && (sq.busy === 'smoke' || sq.busy === 'dig' || sq.sentry) && sq.post) return idleAtPost(a, sq, living, w, dt, it);
+  if (!sq.alert && sq.waitUntil && w.time < sq.waitUntil) {
+    // drifters going through a container (the lead digs in, the others watch the approaches)
+    if (a === lead) { it.stance = 'crouch'; look(a, w, dt, it); } else { const k = living.indexOf(a); it.face = lead.facing + Math.PI + (k % 2 ? 0.9 : -0.9); }
+    return it;
+  }
+  if (sq.busy === 'stroll' || sq.busy === 'supply') it.speed = AI.walk * (sq.busy === 'stroll' ? 0.7 : 0.9);
   if (a === lead) {
     const wp = sq.patrol[sq.patrolIdx % sq.patrol.length];
-    if (dist(a, wp) < 1.2) sq.patrolIdx++;
+    if (dist(a, wp) < 1.2) {
+      if (sq.oneWay && sq.patrolIdx >= sq.patrol.length - 1) return it;      // at the exit: the scene takes them out
+      sq.patrolIdx++; if (sq.dwell) sq.waitUntil = w.time + sq.dwell * (0.6 + w.rand() * 0.8);
+      else if (sq.busy === 'stroll' || sq.busy === 'supply') sq.waitUntil = w.time + 4 + w.rand() * 8;
+    }
     setGoal(w, a, wp); it.move = nextStep(a);
   } else {
     const k = living.indexOf(a), back = 2.2 * k, side = (k % 2 ? 1 : -1) * 1.2;
@@ -167,6 +207,18 @@ export function think(a: Agent, sq: Squad, mates: Agent[], s: Sense, w: AIWorld,
     if (g && dist(a, g) > 1.2) { if (a.repathT <= 0) { a.repathT = 0.8; a.goal = null; setGoal(w, a, g); } it.move = nextStep(a); it.speed = dist(a, g) > 4 ? AI.alertWalk : it.speed; }
     else { it.face = lead.facing + (k % 2 ? 0.7 : -0.7); }
   }
+  return it;
+}
+
+/** Standing around a post: smoking in a loose circle, digging in turns, or a sentry watching the approaches. */
+function idleAtPost(a: Agent, sq: Squad, living: Agent[], w: AIWorld, dt: number, it: Intent): Intent {
+  const k = living.indexOf(a), n = Math.max(1, living.length), p = sq.post!;
+  const ring = sq.busy === 'smoke' ? 0.9 : sq.busy === 'dig' ? 1.6 : 2.5, ang = (k / n) * Math.PI * 2 + 0.4;
+  const spot: Pt = [p[0] + Math.cos(ang) * ring, p[1] + Math.sin(ang) * ring];
+  if (dist(a, spot) > 0.6) { setGoal(w, a, w.nav.nearest(spot[0], spot[1], 3) ?? spot); it.move = nextStep(a); it.speed = AI.walk; return it; }
+  if (sq.busy === 'smoke') { it.face = Math.atan2(p[1] - a.y, p[0] - a.x) + Math.sin(w.time * 0.3 + k) * 0.5; return it; }
+  if (sq.busy === 'dig') { it.stance = Math.sin(w.time * 1.7 + k * 2) > -0.2 ? 'crouch' : 'stand'; it.face = Math.atan2(p[1] - a.y, p[0] - a.x); return it; }
+  it.face = ang + Math.sin(w.time * 0.25 + k * 1.3) * 0.9;          // sentry: faces out, slowly scanning
   return it;
 }
 

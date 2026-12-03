@@ -5,7 +5,10 @@ import type { Kit, Stack } from '../sim/inventory';
 
 export const LAYERS = ['skin1', 'skin0', 'boot1', 'boot0', 'pants_2', 'pants_6', 'shirt_2', 'jacket_6', 'glove_2', 'glove_0',
   'hw_beanie', 'hw_steel', 'hw_highcut_2', 'mt_headset', 'arm_scrap', 'arm_carrier_2', 'arm_heavy_6', 'ch0', 'ch1', 'ch3',
-  'pk_sack', 'pk_assault_2', 'pk_ruck_5', 'wpn_hx4', 'wpn_sv47', 'wpn_mx9s', 'wpn_m12', 'wpn_warden', 'wpn_p19'];
+  'pk_sack', 'pk_assault_2', 'pk_ruck_5',
+  // Militia and Drifter looks (0.6)
+  'pants_0', 'pants_4', 'pants_11', 'pants_2', 'jacket_0', 'jacket_4', 'jacket_11', 'jacket_2', 'cbot0', 'cbot4', 'ctop1', 'ctop2', 'ctop3', 'ctop4', 'ctop9',
+  'hw_boonie_0', 'hw_boonie_11', 'hw_ballcap_11', 'hw_ballcap_13', 'hw_hood', 'fg3', 'fg4', 'ch2', 'arm_carrier_11', 'arm_rig_11', 'skin2', 'skin3', 'wpn_hx4', 'wpn_sv47', 'wpn_mx9s', 'wpn_m12', 'wpn_warden', 'wpn_p19'];
 const S = 160, UP = 15, LEGS = 18;
 const RIG_LAYERS: Record<string, string[]> = { rig_light: ['ch0'], rig_assault: ['ch1', 'ch3'] };
 

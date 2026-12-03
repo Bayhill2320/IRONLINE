@@ -44,8 +44,13 @@ export class Nav {
   }
   /** Straight walk possible from a to b (samples the grid every quarter cell). */
   clear(ax: number, ay: number, bx: number, by: number) {
-    const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / (this.cell * 0.25));
-    for (let i = 1; i <= n; i++) { const t = i / n; if (!this.walkable(ax + (bx - ax) * t, ay + (by - ay) * t)) return false; }
+    // a body-wide strip, not a thin line, so smoothed routes don't graze wall corners a person can't fit past
+    const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / (this.cell * 0.25)); if (d < 1e-6) return true;
+    const px = -(by - ay) / d * 0.2, py = (bx - ax) / d * 0.2;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+      if (!this.walkable(x, y) || !this.walkable(x + px, y + py) || !this.walkable(x - px, y - py)) return false;
+    }
     return true;
   }
   /** A* path (smoothed) from a to b, or null. `maxNodes` caps the work for one call. */
@@ -107,5 +112,19 @@ class Heap {
       }
     }
     return top;
+  }
+}
+
+/** A small path grid for one floor of one building (upstairs or a basement), in world coordinates. */
+export class LocalNav {
+  private n: Nav;
+  constructor(readonly ox: number, readonly oy: number, w: number, h: number, solids: Rect[], passable: Rect[]) {
+    const t = (r: Rect): Rect => [r[0] - ox, r[1] - oy, r[2] - ox, r[3] - oy];
+    this.n = new Nav(w, h, solids.map(t), { passable: passable.map(t), cell: 0.25, radius: 0.24 });
+  }
+  walkable(x: number, y: number) { return this.n.walkable(x - this.ox, y - this.oy); }
+  nearest(x: number, y: number, maxR = 6): Pt | null { const p = this.n.nearest(x - this.ox, y - this.oy, maxR); return p ? [p[0] + this.ox, p[1] + this.oy] : null; }
+  path(ax: number, ay: number, bx: number, by: number): Pt[] | null {
+    const p = this.n.path(ax - this.ox, ay - this.oy, bx - this.ox, by - this.oy, 6000); return p ? p.map((q) => [q[0] + this.ox, q[1] + this.oy] as Pt) : null;
   }
 }
