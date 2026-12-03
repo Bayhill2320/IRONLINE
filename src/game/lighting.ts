@@ -5,7 +5,8 @@ import Phaser from 'phaser';
 import { Conditions } from '../sim/vision';
 import { Pt } from '../sim/geom';
 
-const PPM = 96, RES = 0.5;   // the light map is drawn at half resolution (it is soft anyway) and scaled up
+const PPM = 96; let RES = 0.5;   // the light map is drawn at reduced resolution (it is soft anyway) and scaled up; set by Lighting detail
+export function setLightRes(v: number) { RES = Math.max(0.25, Math.min(1, v)); }
 const ch = (c: number, s: number) => (c >> s) & 255;
 /** Per-channel max(0, a - b) * k: how much light a fan adds on top of the base. */
 function over(a: number, b: number, k = 1): number {

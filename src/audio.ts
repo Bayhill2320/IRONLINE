@@ -1,5 +1,5 @@
 // Music: one track at a time with crossfades. Sound effects are synthesized (no files yet).
-import { settings } from './settings';
+import { onSettings, settings } from './settings';
 
 const BASE = import.meta.env.BASE_URL + 'assets/audio/';
 export const MENU_TRACKS = ['midnight-dreams', 'mental-vortex', 'something-s-wrong', 'arvostus', 'fredelig-sinn', 'the-veil-of-night',
@@ -33,7 +33,7 @@ export function playMusic(files: string | string[], opts: { loop?: boolean; volu
     a.volume = 0;
     a.addEventListener('ended', () => { if (current === a) next(); });
     current = a;
-    a.play().then(() => fadeTo(a, channelVol * settings.music, opts.fade ?? 1200)).catch(() => {});
+    a.play().then(() => fadeTo(a, channelVol * settings.music * settings.master, opts.fade ?? 1200)).catch(() => {});
   };
   next();
   return current!;
@@ -44,14 +44,14 @@ export function stopMusic(ms = 1200) {
   if (a) fadeTo(a, 0, ms, () => a.pause());
 }
 
-export function setMusicVolume() { if (current) current.volume = channelVol * settings.music; }
+export function setMusicVolume() { if (current) current.volume = channelVol * settings.music * settings.master; if (master) master.gain.value = settings.sfx * settings.master; }
 
 // ---- synthesized sound effects (placeholders until recorded/designed sounds exist)
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 function ac() {
   if (!ctx) { ctx = new AudioContext(); master = ctx.createGain(); master.connect(ctx.destination); }
-  master!.gain.value = settings.sfx;
+  master!.gain.value = settings.sfx * settings.master;
   return ctx;
 }
 const out = () => (ac(), master!);
@@ -180,3 +180,4 @@ export function sfxHonk(distance = 0, pan = 0) {
   const c = ac(), t = c.currentTime, d = chain(pan, 0.35 / (1 + distance / 25));
   for (let i = 0; i < 4; i++) tone(d, t + i * 0.18 + Math.random() * 0.05, 420, 380, 0.14, 0.3, 'square');
 }
+onSettings(() => setMusicVolume());

@@ -7,7 +7,9 @@ import { EXPLORE_TRACKS, playMusic, sfxBoom, sfxClick, sfxClunk, sfxDoor, sfxFla
   sfxReload, sfxStep, sfxToss, stopMusic, sfxRustle, sfxFlush, sfxBark, sfxHonk } from '../audio';
 import { MapScreen } from '../ui/map';
 import { Wildlife } from './wildlife';
-import { settings } from '../settings';
+import { bound, onSettings, settings } from '../settings';
+import { Post } from './post';
+import { openSettings } from '../ui/settingsScreen';
 import { EventBus } from '../core/events';
 import { makeRng } from '../core/rng';
 import { PRIMARIES, WEAPONS } from '../data/weapons';
@@ -20,7 +22,7 @@ import { AI, Agent, AIWorld, armAgent, Busy, Fac, hear, makeAgent, makeSquad, Na
 import { FAC_NAME, gunArt, hostile, MILITIA_LAST, MILITIA_WARN, rollMember } from './factions';
 import { apply as applyMed, armsHurt, Body, cantUse, damage, felt, hitZone, legsHurt, MED, MedId, MEDS, NAMES, newBody, tick as tickBody, treat, Zone, ZONE_HP, ZONES } from '../sim/medical';
 import { fragDamage, NADE, Nade, NadeKind, shielding, Smoke, smokeBlocks, smokeRadius, smokeRange, stepNade, throwNade } from '../sim/grenade';
-import { Lighting } from './lighting';
+import { Lighting, setLightRes } from './lighting';
 import { reloadFrame, Rig, UpperFrame } from './rig';
 import { HealthMenu, Procedure } from '../ui/health';
 import { composeSheets, layersFor, preloadLayers } from './wear';
@@ -167,11 +169,15 @@ export class RaidScene extends Phaser.Scene {
     this.smokeG = this.add.graphics().setDepth(23);
     this.dbgG = this.add.graphics().setDepth(40);
     const cam = this.cameras.main; cam.setBounds(0, 0, L.w * PPM, L.h * PPM); cam.setBackgroundColor('#000');
-    cam.setZoom(this.zoomFor()); this.lit = new Lighting(this, this.cond);
+    cam.setZoom(this.zoomFor()); setLightRes(settings.lightRes); this.lit = new Lighting(this, this.cond);
+    this.post = new Post(this, this.light === 'night' ? 0.45 : this.cond.rain ? 0.95 : 0.6); this.applyGfx();
+    const offSettings = onSettings(() => this.applyGfx());
     this.scale.on('resize', this.fit, this); cam.centerOn(this.x * PPM, this.y * PPM);
 
     const kb = this.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,G,B,M,ONE,TWO,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,BACKTICK,TAB') as Record<string, Phaser.Input.Keyboard.Key>;
+    // each action keeps its default key's name in code; Settings → Controls decides which real key it is
+    const names = 'W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,G,B,M,ONE,TWO,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,BACKTICK,TAB'.split(',');
+    this.keys = kb.addKeys(Object.fromEntries(names.map((n) => [n, bound(n)]))) as Record<string, Phaser.Input.Keyboard.Key>;
     this.keys.H.on('down', () => this.hud.toggle());
     this.keys.M.on('down', () => { if (!this.over && !this.paused && this.started) { this.map.toggle(); sfxClick(); } });
     this.keys.X.on('down', () => { if (this.gun.cycleMode()) { sfxReload('mode'); this.hudDirty = true; } else this.say(`${this.gun.def.name}: ${this.gun.def.modes[0].toLowerCase()} only`); });
@@ -211,7 +217,7 @@ export class RaidScene extends Phaser.Scene {
     (window as unknown as { __raid?: RaidScene }).__raid = this;   // handy for automated playtests
     this.events.once('shutdown', () => {
       [this.hud, this.xh, this.blood, this.dbg, this.hm, this.map].forEach((u) => u.destroy()); this.flashed.remove(); this.loading.remove(); this.cueEl.remove(); this.wild?.destroy();
-      this.bus.clear(); this.scale.off('resize', this.fit, this); this.lit.destroy(); this.stream.destroy();
+      this.bus.clear(); this.scale.off('resize', this.fit, this); this.lit.destroy(); this.stream.destroy(); this.post.destroy(); offSettings();
     });
   }
 
@@ -397,8 +403,11 @@ export class RaidScene extends Phaser.Scene {
     const ui = document.getElementById('ui')!;
     if (this.paused) {
       const p = document.createElement('div'); p.className = 'pause screen'; p.id = 'pause'; p.style.background = 'rgba(5,6,7,.6)';
-      p.innerHTML = '<nav><button type="button" data-a="resume">RESUME</button><button type="button" data-a="quit">LEAVE RAID</button></nav>';
-      p.addEventListener('click', (e) => { const a = (e.target as HTMLElement).dataset.a; if (a === 'resume') this.togglePause(); if (a === 'quit') { this.togglePause(); this.end('quit'); } });
+      p.innerHTML = '<nav><button type="button" data-a="resume">RESUME</button><button type="button" data-a="settings">SETTINGS</button><button type="button" data-a="quit">LEAVE RAID</button></nav>';
+      p.addEventListener('click', (e) => {
+        const a = (e.target as HTMLElement).dataset.a; if (a === 'resume') this.togglePause(); if (a === 'quit') { this.togglePause(); this.end('quit'); }
+        if (a === 'settings') { this.input.keyboard!.enabled = false; void openSettings().then(() => { this.input.keyboard!.enabled = true; this.input.keyboard!.resetKeys(); (p.querySelector('button') as HTMLButtonElement).focus(); }); }
+      });
       ui.append(p); (p.querySelector('button') as HTMLButtonElement).focus();
     } else document.getElementById('pause')?.remove();
   }
@@ -577,6 +586,13 @@ export class RaidScene extends Phaser.Scene {
     const ex = d.hx + Math.cos(d.closed) * d.len, ey = d.hy + Math.sin(d.closed) * d.len, hz = Math.abs(ex - d.hx) > Math.abs(ey - d.hy), al = 0.12, pe = 0.45;
     return hz ? [Math.min(d.hx, ex) + al, Math.min(d.hy, ey) - pe, Math.max(d.hx, ex) - al, Math.max(d.hy, ey) + pe] : [Math.min(d.hx, ex) - pe, Math.min(d.hy, ey) + al, Math.max(d.hx, ex) + pe, Math.max(d.hy, ey) - al];
   }
+  private post!: Post; private lightRes = 0;
+  /** Settings → Video applied live: plants, wind, tree shadows, lighting detail and the screen effects. */
+  private applyGfx() {
+    this.stream.density = settings.plants; this.stream.windOn = settings.wind; this.stream.setShadows(settings.treeShadows);
+    if (this.lightRes !== settings.lightRes) { this.lightRes = settings.lightRes; setLightRes(settings.lightRes); this.lit?.resize(); }
+    this.post?.apply();
+  }
   private squadOf(a: Agent) { return this.squads.find((s) => s.id === a.squad)!; }
   private addFoe(fac: Fac, a: Agent, kit: Foe['kit'], key: string, gun: string, role: string) {
     const torch = this.light === 'night' && fac !== 'drifter';
@@ -676,7 +692,7 @@ export class RaidScene extends Phaser.Scene {
   private takeHit(dmg: number, by: string, blast = false) {
     const zone = hitZone(this.rand());
     if (this.extracting) { this.extracting = false; this.extractT = 0; this.say('Extraction interrupted'); }
-    this.hitFlash = Math.min(0.8, this.hitFlash + 0.55); this.cameras.main.shake(140, 0.006 * settings.shake);
+    this.hitFlash = Math.min(0.8, this.hitFlash + (settings.reduceFlash ? 0.25 : 0.55)); this.cameras.main.shake(140, 0.006 * settings.shake);
     sfxFlesh(); this.cancelMed('Treatment interrupted'); this.hm.interrupt(); this.flinchT = 0.2; this.roll -= 0.12;
     const ac = this.kit.equip.armor ? item(this.kit.equip.armor.id).armor!.cls : 0, hc = this.kit.equip.helmet ? item(this.kit.equip.helmet.id).armor!.cls : 0;
     if (!blast && zone === 'thorax' && this.rand() < PLATE[ac]) { damage(this.body, 'thorax', 4, this.rand, { bleed: 0 }); this.say('Plate took it'); }
@@ -718,7 +734,7 @@ export class RaidScene extends Phaser.Scene {
   // ------------------------------------------------------------------ the frame
   update(_: number, deltaMs: number) {
     if (this.over) return;
-    this.stream.update(this.cameras.main, this.x, this.y, this.lv);
+    this.stream.update(this.cameras.main, this.x, this.y, this.lv); this.post.update(Math.min(0.05, deltaMs / 1000), this.stream.wind);
     if (!this.started) { this.cameras.main.centerOn(this.x * PPM, this.y * PPM); return; }
     const p = this.input.activePointer; p.updateWorldPoint(this.cameras.main);
     if (this.paused) { this.xh.set(p.x, p.y, 0, false, false); return; }
@@ -888,7 +904,7 @@ export class RaidScene extends Phaser.Scene {
     this.beatT -= dt; let beat = false;
     if (hurt > 0.35 && this.beatT <= 0) { this.beatT = 1.25 - hurt * 0.55; sfxHeartbeat(Math.min(1, hurt)); beat = true; }
     this.blood.update(hurt * 0.85, this.hitFlash, dt, beat);
-    this.blind = Math.max(0, this.blind - dt); this.flashed.style.opacity = String(Math.min(1, this.blind / 2.5));
+    this.blind = Math.max(0, this.blind - dt); this.flashed.style.opacity = String(Math.min(settings.reduceFlash ? 0.55 : 1, this.blind / 2.5));
 
     // --- extraction: each exit has its own rule (on foot, helicopter holdout, fuel, toll, closed)
     if (this.heliT > 0) { this.heliT -= dt; if (this.heliT <= 0) { this.heliT = 0; this.say('Helicopter is down at the FOB pad'); } }
@@ -1214,7 +1230,7 @@ export class RaidScene extends Phaser.Scene {
       const fs = this.nearView(f.a.x, f.a.y, 18);
       L.beam(f.a.x, f.a.y, visibility(fs, f.a.x, f.a.y, f.a.facing, 18 * D2R, () => 16, 22).slice(1), 16, 0.75);
     }
-    if (this.flash > 0) L.pool(vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, circleVisibility(sol, vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, 4, 32), this.gun.def.suppressed ? 0x302a20 : 0x806a48);
+    if (this.flash > 0 && !settings.reduceFlash) L.pool(vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, circleVisibility(sol, vx0 + Math.cos(this.facing) * 0.8, vy0 + Math.sin(this.facing) * 0.8, 4, 32), this.gun.def.suppressed ? 0x302a20 : 0x806a48);
     L.end();
   }
   private drawEffects(dt: number, vx0: number, vy0: number) {
@@ -1257,7 +1273,7 @@ export class RaidScene extends Phaser.Scene {
     const nearDoor = this.doors.some((d) => { if (d.lv !== this.lv) return false; const [mx, my] = this.doorMid(d); return Math.hypot(this.x - mx, this.y - my) < 1.4; });
     const stair = this.stairHere();
     const lt = this.nearLoot();
-    if ((nearDoor || lt || stair) && !this.note && !this.hm.open) this.say(lt ? `F · ${lt.kind === 'body' ? 'Search' : 'Open'} ${lt.name.toLowerCase()}` : stair ? `F · ${stair.to > stair.lv ? 'Go up' : 'Go down'}` : 'F · Door');
+    if (settings.hints && (nearDoor || lt || stair) && !this.note && !this.hm.open) this.say(lt ? `F · ${lt.kind === 'body' ? 'Search' : 'Open'} ${lt.name.toLowerCase()}` : stair ? `F · ${stair.to > stair.lv ? 'Go up' : 'Go down'}` : 'F · Door');
   }
   private drawDebug() {
     const g = this.dbgG; g.clear(); if (!this.dbg.on) return;

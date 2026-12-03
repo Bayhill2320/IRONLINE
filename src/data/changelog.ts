@@ -1,0 +1,46 @@
+// What changed in each build, in plain words for players (shown in Settings → Changelog). Newest first.
+export const CHANGELOG: { v: string; name: string; date: string; items: string[] }[] = [
+  { v: '0.6', name: 'A living valley', date: 'December 2026', items: [
+    'Two new factions. The Militia are wary: they watch you, warn you off and only open fire if you get too close, aim at them or shoot at them. Drifters are hostile scavengers who loot containers and leave by the exits, just like you.',
+    'The factions fight each other as well as you. Stay out of the crossfire, or use it.',
+    'Most raids have one quiet Coalition group: a smoke break, a work detail digging, a supply run or a lazy stroll. Watch them, sneak past or ambush them.',
+    'Enemies glance toward birds lifting off and barking dogs, and sometimes walk over to check. Only gunfire puts a whole squad on alert.',
+    'Enemies search buildings room by room, and follow you upstairs and into basements.',
+    'At night, dug-in squads post sentries, and soldiers carry flashlights you can see coming.',
+    'Extracting no longer starts by itself. Press F in the extract zone, then hold it. Leaving the zone or getting hit cancels it.',
+    'You now always see about 3 m around you, and your view widens close to your body.',
+    'The open land has run wild: tall grass, wild wheat, bushes and brambles you can mostly walk through, plus small places to find about every 50 m (crashed cars, camps, graves, hunting blinds, a downed drone, dropped bags, foxholes). About one in four has loot.',
+    'Rabbits, a hawk circling overhead, and wind moving through the grass and trees.',
+    'New ground textures with real depth: grass blades, fallen leaves, stones and muddy ruts. No more hard square edges between them.',
+    'Lose everything and you get a free starter kit, so you can always go again.',
+    'Bleeding is about half as fast. You have time to get to cover and patch up.',
+    'A full Settings menu: quality presets, plant density, shadows, lighting detail, bloom, fog, film grain, colour grading, an FPS counter, key rebinding, UI scale, colour-blind palettes and fewer flashes.',
+    'Test mode in the Hub (bottom left): every item unlocked and nothing lost when you die. Your real profile comes back when you turn it off.',
+  ] },
+  { v: '0.5', name: 'Willamette', date: 'December 2026', items: [
+    'The full Willamette Valley, 1.5 × 1.1 km: Marlow, the Dahl farm, hop yards, orchards, the grain elevator, the old FOB, the winery and both bridges.',
+    'Every building can be entered. The bank has a vault basement, and the Dahl farmhouse has an upstairs and a root cellar.',
+    'Brush and bramble hide you, slow you down, rustle when you push through, and scare up birds.',
+    'Crows, geese, deer and stray dogs that give away where people are.',
+    'A map screen (M) that shows only what you have explored, plus the gunfire you heard.',
+    'Five extracts with their own rules: the bridge, a helicopter you call and hold out for, the roadblock (needs a fuel can), the rail bridge ($500 toll) and I-5 (needs Militia standing).',
+    'Heat: noise and time draw squads toward you. Raids last 35 minutes and start at a random edge.',
+  ] },
+  { v: '0.4', name: 'Something to take home', date: 'December 2026', items: [
+    'The Hub: your stash, four traders, insurance, a workbench, the Operator and a Gunsmith.',
+    'Risk levels: SAFE (keep your kit), STANDARD (insured gear comes back) and ALL IN (double pay, lose everything).',
+    'Inventory and looting: containers, bodies, wearing enemy gear, and a raid summary.',
+    'Your profile saves in the browser, and you can export and import it.',
+  ] },
+  { v: '0.3', name: 'Something to fight', date: 'December 2026', items: [
+    'Coalition squads that patrol, spot you, take cover, flank and search.',
+    'Full medical: limbs, bleeds, fractures, pain, bandages, tourniquets, splints, painkillers and surgery.',
+    'Frag, smoke and flash grenades.',
+    'A Health screen and a BLOOD meter; injuries are gentler than before.',
+  ] },
+  { v: '0.2', name: 'It feels like a shooter', date: 'December 2026', items: [
+    'Aiming down sights, recoil, fire modes and bullets that go through thin cover.',
+    'A vision cone: you only see what your character can see.',
+    'Leaning, prone, doors, and a dot crosshair that tightens as you steady.',
+  ] },
+];

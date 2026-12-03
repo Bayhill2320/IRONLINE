@@ -98,7 +98,7 @@ export class Streamer {
   private objs: Map<number, Obj[]> = new Map(); private liveObj = new Map<number, { g: Phaser.GameObjects.Graphics; imgs: Phaser.GameObjects.Image[] }>();
   private liveB = new Map<Building, BLive>(); private walls = new Map<Building, Collider[]>();
   private plants: Map<number, [number, number, number, number][]> = new Map(); private livePlants = new Map<[number, number, number, number], Plant>();
-  frame = 0; ready = false; onReady?: () => void; density = 1; wind = 0; private windT = 0; private gust = 0;
+  frame = 0; ready = false; onReady?: () => void; density = 1; wind = 0; windOn = true; shadowsOn = true; private windT = 0; private gust = 0;
   constructor(private s: Phaser.Scene, private W: WorldData, private ground: Ground, base: string) {
     const B = 32, key = (x: number, y: number) => Math.floor(y / B) * 1000 + Math.floor(x / B);
     for (const t of W.trees) { const k = key(t.x, t.y); let a = this.trees.get(k); if (!a) this.trees.set(k, (a = [])); a.push(t); }
@@ -180,12 +180,14 @@ export class Streamer {
       const n = this.W.treeKinds[t.k] || 1, v = Math.floor(Math.abs(t.x * 13.7 + t.y * 7.1)) % n, key = `tr_${t.k}_${v}`;
       const rot = (t.x * 13 + t.y * 7) % 6.28, sc = t.r / (TREE_BASE[t.k] ?? 3);
       // the crown's shadow falls down and to the right on the ground (and on whatever is under it)
-      const sh = this.s.add.image((t.x + t.r * 0.18) * PPM, (t.y + t.r * 0.26) * PPM, key).setDepth(t.k === 'vine' ? 6 : 9).setRotation(rot).setScale(sc).setTint(0x000000).setAlpha(t.k === 'vine' ? 0.25 : 0.32);
+      const sh = this.s.add.image((t.x + t.r * 0.18) * PPM, (t.y + t.r * 0.26) * PPM, key).setDepth(t.k === 'vine' ? 6 : 9).setRotation(rot).setScale(sc).setTint(0x000000).setAlpha(t.k === 'vine' ? 0.25 : 0.32).setVisible(this.shadowsOn);
       const img = this.s.add.image(t.x * PPM, t.y * PPM, key).setDepth(t.k === 'vine' ? 7 : 22).setRotation(rot).setScale(sc);
       this.liveTrees.set(t, img); this.shadows.set(t, sh);
     });
     for (const [t, img] of this.liveTrees) if (!keep.has(t)) { img.destroy(); this.shadows.get(t)?.destroy(); this.shadows.delete(t); this.liveTrees.delete(t); }
   }
+  /** Tree shadows on or off (quality setting). */
+  setShadows(on: boolean) { this.shadowsOn = on; for (const sh of this.shadows.values()) sh.setVisible(on); }
   private streamPlants(px: number, py: number) {
     const keep = new Set<[number, number, number, number]>();
     this.near(this.plants, px, py, 40, (p) => {
@@ -227,7 +229,7 @@ export class Streamer {
   animatePlants(dt: number, movers: [number, number, number][], px: number, py: number) {
     // wind: a slow swell with gusts that roll across the valley
     this.windT += dt; this.gust = Math.max(0, this.gust - dt * 0.4); if (Math.random() < dt * 0.08) this.gust = 0.6 + Math.random() * 0.6;
-    this.wind = 0.25 + 0.15 * Math.sin(this.windT * 0.5) + this.gust;
+    this.wind = this.windOn ? 0.25 + 0.15 * Math.sin(this.windT * 0.5) + this.gust : 0;
     for (const pl of this.livePlants.values()) {
       const sway = Math.sin(this.windT * (2.2 + (pl.x % 1)) + pl.x * 0.35 + pl.y * 0.2) * this.wind * (pl.k === 'grass' || pl.k === 'wheat' ? 0.09 : 0.035);
       for (const [mx, my, sp] of movers) {

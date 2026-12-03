@@ -11,7 +11,8 @@ import { MENU_TRACKS, playMusic, stopMusic } from './audio';
 import { settings, saveSettings } from './settings';
 import { hub, raidSelect, raidSummary, DeployChoice } from './ui/hub';
 import { clone } from './sim/inventory';
-import { load, Profile, save, settle } from './sim/profile';
+import { exportSave, importSave, load, Profile, save, settle } from './sim/profile';
+import { saveHooks } from './ui/settingsScreen';
 
 const ui = document.getElementById('ui')!;
 const gameEl = document.getElementById('game')!;
@@ -73,6 +74,8 @@ async function run() {
   else { await bayhill(ui, true); playMusic(MENU_TRACKS, { volume: 0.8, fade: 2500 }); await title(ui); }
   let musicOn = settings.seenIntro;
   const p = load(); save(p);
+  saveHooks.exportSave = () => { const blob = new Blob([exportSave(p)], { type: 'application/json' }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ironline-save-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
+  saveHooks.importSave = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,application/json'; f.onchange = async () => { try { Object.assign(p, importSave(await f.files![0].text())); save(p); window.alert('Save imported.'); } catch { window.alert('That file is not an IRONLINE save.'); } }; f.click(); };
   let nextHub: 'operator' | 'traders' | 'gunsmith' | 'stash' | null = null;
   for (;;) {
     const choice = nextHub ? 'hub' : await menu(ui, { music: !musicOn }); musicOn = true;
