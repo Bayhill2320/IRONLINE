@@ -1,6 +1,7 @@
 import { marks, tip } from './itemtip';
 import { lookOf } from '../data/weapons';
 import { WEARBOX } from '../data/wearbox';
+const SHEET_W = 2880, SHEET_H = 1120;   // layer sheets: 18 x 7 frames of 160 px (tools/anim.py)
 // INVENTORY tab of the in-raid screen (approved Inventory & loot design): YOU | rig + pockets + backpack + secure | the body or container.
 // Drag to move, Shift-click to send across, F takes everything.
 import { item } from '../data/items';
@@ -29,7 +30,7 @@ export function icon(s: Stack, px = 56): string {
   if (w) {
     const [x0, y0, x1, y1] = WEARBOX[w] ?? [20, 20, 140, 140], side = Math.max(x1 - x0, y1 - y0, 14), k = (px * 0.9) / side;
     const ox = (px - (x1 - x0) * k) / 2 - x0 * k, oy = (px - (y1 - y0) * k) / 2 - y0 * k;
-    return `<span class="ic-l" style="width:${px}px;height:${px}px;background-image:url(${B}img/wear/${w}.png);background-size:${2880 * k}px ${480 * k}px;background-position:${ox}px ${oy}px"></span>`;
+    return `<span class="ic-l" style="width:${px}px;height:${px}px;background-image:url(${B}img/wear/${w}.png);background-size:${SHEET_W * k}px ${SHEET_H * k}px;background-position:${ox}px ${oy}px"></span>`;
   }
   return `<svg width="${px * 0.72}" height="${px * 0.66}" viewBox="0 0 44 40" aria-hidden="true"><g fill="none" stroke="#ECEAE4" stroke-width="1.6" opacity=".85">${GLYPH[d.id.startsWith('g_') ? 'game' : d.cat] ?? GLYPH.task}</g></svg>`;
 }

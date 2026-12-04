@@ -1,5 +1,6 @@
 import { marks, setCtx, tip } from './itemtip';
 import { isSidearm, lookOf } from '../data/weapons';
+import { gunLayer } from '../game/wear';
 // The Hub between raids (approved designs): Stash · Traders · Insurance · Workbench · Operator · Gunsmith,
 // then Raid select (risk level) and the Raid summary. Everything saves to the profile as you go.
 import { ask, el } from './fx';
@@ -31,7 +32,7 @@ function previewLayers(k: Kit): string[] {
   const ar = w(k.equip.armor); if (ar) out.push(ar);
   if (k.equip.rig) out.push(...(LAYER_RIG[k.equip.rig.id] ?? []));
   const pk = w(k.equip.pack); if (pk) out.push(pk);
-  const g = k.equip.primary ?? k.equip.pistol; if (g) out.push(`wpn_${lookOf(item(g.id).gun!)}`);
+  const g = k.equip.primary ?? k.equip.pistol; if (g) out.push(gunLayer(item(g.id).gun!));
   out.push('glove_2');
   const hw = w(k.equip.helmet); if (hw) { out.push(hw); if (hw === 'hw_highcut_2') out.push('mt_headset'); }
   return out;

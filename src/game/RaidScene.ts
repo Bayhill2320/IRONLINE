@@ -23,7 +23,7 @@ import { FAC_NAME, gunArt, hostile, MILITIA_LAST, MILITIA_WARN, rollMember } fro
 import { apply as applyMed, armsHurt, Body, cantUse, damage, felt, hitZone, legsHurt, MED, MedId, MEDS, NAMES, newBody, tick as tickBody, treat, Zone, ZONE_HP, ZONES } from '../sim/medical';
 import { fragDamage, NADE, Nade, NadeKind, shielding, Smoke, smokeBlocks, smokeRadius, smokeRange, stepNade, throwNade } from '../sim/grenade';
 import { Lighting, setLightRes } from './lighting';
-import { reloadFrame, Rig, UpperFrame } from './rig';
+import { FullFrame, reloadFrame, Rig, UpperFrame } from './rig';
 import { HealthMenu, Procedure } from '../ui/health';
 import { composeSheets, layersFor, preloadLayers } from './wear';
 import { AMMO_FOR, item } from '../data/items';
@@ -206,7 +206,7 @@ export class RaidScene extends Phaser.Scene {
     [this.x, this.y] = L.spawns[Math.floor(Math.random() * L.spawns.length)];
     if (this.resumeD) { this.x = this.resumeD.x; this.y = this.resumeD.y; this.left = this.resumeD.left; this.body = this.resumeD.body; }   // save & quit: carry on where you left off
     this.facing = this.aim = Math.atan2(L.h / 2 - this.y, L.w / 2 - this.x);
-    composeSheets(this, 'pl', layersFor('op', this.kit.equip, this.gunId()));
+    this.prevNv = this.nv; this.updateSprite();
     this.rig = new Rig(this, 'pl_legs', 'pl_up', 'pl_prone', 11);
     this.setupLoot();
     this.fxg = this.add.graphics().setDepth(12);
@@ -226,14 +226,14 @@ export class RaidScene extends Phaser.Scene {
     this.keys = kb.addKeys(Object.fromEntries(names.map((n) => [n, bound(n)]))) as Record<string, Phaser.Input.Keyboard.Key>;
     this.keys.H.on('down', () => this.hud.toggle());
     this.keys.M.on('down', () => { if (!this.over && !this.paused && this.started) { this.map.toggle(); sfxClick(); } });
-    this.keys.X.on('down', () => { if (this.gun.cycleMode()) { sfxReload('mode'); this.hudDirty = true; } else this.say(`${this.gun.def.name}: ${this.gun.def.modes[0].toLowerCase()} only`); });
+    this.keys.X.on('down', () => { if (this.gun.cycleMode()) { sfxReload('mode'); this.hudDirty = true; if (!this.act) this.playAct(['mode1', 'mode2', 'mode1'], 0.35); } else this.say(`${this.gun.def.name}: ${this.gun.def.modes[0].toLowerCase()} only`); });
     this.keys.C.on('down', () => this.setStance(settings.crouchHold ? 'crouch' : this.stance === 'crouch' ? 'stand' : 'crouch'));
     this.keys.C.on('up', () => { if (settings.crouchHold && this.stance === 'crouch') this.setStance('stand'); });
     this.keys.SHIFT.on('down', () => { if (settings.sprintToggle) this.sprintOn = !this.sprintOn; });
     kb.addCapture('ALT');
     this.keys.Z.on('down', () => this.setStance(this.stance === 'prone' ? 'crouch' : 'prone'));
     this.keys.R.on('down', () => { if (this.swapT <= 0 && !this.using && this.gun.reload()) { sfxReload(this.gun.def.perShell ? 'shell' : 'mag'); this.reloadTotal = this.gun.reloadLeft || 1; this.magDropped = !!this.gun.def.perShell; this.hudDirty = true; } });
-    this.keys.T.on('down', () => { this.say(`${this.gun.def.name}: ${this.gun.check()}`); });
+    this.keys.T.on('down', () => { this.say(`${this.gun.def.name}: ${this.gun.check()}`); if (!this.act && !this.gun.reloading) this.playAct(['magchk1', 'magchk2', 'magchk2', 'magchk3'], 0.9); });
     this.keys.F.on('down', () => { if (this.hm.open) this.hm.takeAll(); else this.interact(); });
     this.keys.L.on('down', () => { this.torch = !this.torch; sfxClick(); });
     this.keys.V.on('down', () => this.melee());
@@ -451,7 +451,8 @@ export class RaidScene extends Phaser.Scene {
     if (this.meleeT >= 0 || this.swapT > 0 || this.using || this.clamb || this.over || this.paused || this.hm.open) return;
     const s = this.kit.equip.melee;
     this.meleeDef = s && !specialEquipped(this.kit) ? item(s.id).melee! : { dmg: 14, time: 0.45, reach: 1.1 };   // no blade: a rifle-butt / fist
-    this.meleeT = 0; this.meleeHit = false; this.throwAnim = 0; this.pick = null; sfxToss();
+    this.meleeT = 0; this.meleeHit = false; this.throwAnim = 9; this.pick = null; sfxToss();
+    this.act = this.lockedDoorAhead() ? { seq: ['kick1', 'kick2', 'kick3'], legs: ['kickleg1', 'kickleg2', 'kickleg3'], t: 0, dur: this.meleeDef.time } : null;
   }
   private meleeStrike() {
     const md = this.meleeDef, armed = !!this.kit.equip.melee && !specialEquipped(this.kit);
@@ -531,7 +532,7 @@ export class RaidScene extends Phaser.Scene {
   private say(t: string) { this.note = t; this.noteT = 2.5; this.hudDirty = true; }
   private setStance(s: Stance) {
     if (s === this.stance) return;
-    this.stanceT = s === 'prone' || this.stance === 'prone' ? 0.8 : 0.25;
+    this.stanceT = s === 'prone' || this.stance === 'prone' ? 0.8 : 0.25; this.stanceFrom = this.stance;
     this.stance = s; this.hud.stance(s === 'stand' ? 'STAND' : s === 'crouch' ? 'CROUCH' : 'PRONE'); this.updateSprite();
   }
   private swapTo(i: number) {
@@ -539,7 +540,57 @@ export class RaidScene extends Phaser.Scene {
     if (!this.guns[i]) return this.say(i === 1 ? 'No sidearm' : 'No primary');
     this.cancelMed(); this.gi = i; this.swapT = i === 1 ? 0.45 : 0.7; sfxReload('mode'); this.updateSprite(); this.hudDirty = true;
   }
-  private updateSprite() { composeSheets(this, 'pl', layersFor('op', this.kit.equip, this.gunId())); }
+  private updateSprite() {
+    const hasNv = kitStacks(this.kit).some((st) => !!item(st.id).nv);
+    composeSheets(this, 'pl', layersFor('op', this.kit.equip, this.gunId(), { nv: hasNv ? (this.nv === 'off' ? 'nvu' : 'nvd') : null, props: true }), true);
+  }
+  // ------------------------------------------------------------------ 0.6.8: action animations (frames from tools/anim.py)
+  private act: { seq: UpperFrame[]; legs?: string[]; t: number; dur: number } | null = null;
+  private stanceFrom: Stance = 'stand'; private prevNv = 'off'; private shotSeen = -9; private blockT = 0;
+  private playAct(seq: UpperFrame[], dur: number, legs?: string[]) { this.act = { seq, legs, t: 0, dur }; }
+  /** A locked door close in front: V kicks it instead of swinging. */
+  private lockedDoorAhead() {
+    return this.doors.some((d) => {
+      if (d.lv !== this.lv || !d.locked) return false;
+      const [mx, my] = this.doorMid(d);
+      return Math.hypot(this.x - mx, this.y - my) < 1.3 && Math.abs(wrapAngle(Math.atan2(my - this.y, mx - this.x) - this.facing)) < 0.9;
+    });
+  }
+  /** Pick the frame to show: a whole-body frame, the upper body, and (rarely) a legs override. */
+  private pickFrame(dt: number, menu: boolean): { up: UpperFrame; full: FullFrame | null; fullAng?: number; legFrame: string | null } {
+    const gr = this.gun, loop = (fr: UpperFrame[], hz: number) => fr[Math.floor(this.elapsed * hz) % fr.length];
+    const step = <T,>(fr: T[], k: number) => fr[Math.min(fr.length - 1, Math.max(0, Math.floor(k * fr.length)))];
+    let legFrame: string | null = null;
+    if (this.act) { this.act.t += dt; if (this.act.t >= this.act.dur) this.act = null; }
+    this.blockT = this.blocked ? Math.min(1, this.blockT + dt * 5) : Math.max(0, this.blockT - dt * 5);
+    // whole body: clambering, going down to prone or getting up
+    if (this.clamb) return { up: 'idle', full: step(['clamber1', 'clamber2', 'clamber3', 'clamber4'] as FullFrame[], Math.min(0.999, this.clamb.t)), fullAng: Math.atan2(this.clamb.y1 - this.clamb.y0, this.clamb.x1 - this.clamb.x0), legFrame };
+    if (this.stanceT > 0 && (this.stance === 'prone' || this.stanceFrom === 'prone')) {
+      const k = 1 - this.stanceT / 0.8, seq: FullFrame[] = ['down1', 'down2', 'down3'];
+      return { up: 'idle', full: step(this.stance === 'prone' ? seq : [...seq].reverse(), k), legFrame };
+    }
+    let up: UpperFrame = 'idle';
+    if (this.stanceT > 0) { up = 'half'; legFrame = 'halfleg'; }
+    if (this.flinchT > 0) up = 'flinch';
+    else if (this.meleeT >= 0) {
+      const k = Math.min(0.999, this.meleeT / this.meleeDef.time), id = this.kit.equip.melee && !specialEquipped(this.kit) ? this.kit.equip.melee.id : '';
+      if (this.act?.legs) { up = step(this.act.seq, k); legFrame = step(this.act.legs, k); }
+      else up = step((id === 'hatchet' ? ['hatchet1', 'hatchet2', 'hatchet3', 'hatchet4'] : id ? ['knife1', 'knife2', 'knife3', 'knife4'] : ['butt1', 'butt2', 'butt3']) as UpperFrame[], k);
+    }
+    else if (this.gHeld >= 0) up = 'th1';
+    else if (this.throwAnim < 0.12) up = 'th2';
+    else if (this.throwAnim < 0.45) up = 'th3';
+    else if (this.swapT > 0) up = step(['swap2', 'swap3', 'swap1'] as UpperFrame[], 1 - this.swapT / (this.gi === 1 ? 0.45 : 0.7));
+    else if (this.using || (menu && this.hm.holding)) up = loop(['med1', 'med2'], 2.5);
+    else if (gr.reloading) up = reloadFrame(gr.def.perShell ? (gr.shellTimer / gr.def.perShell) : 1 - gr.reloadLeft / this.reloadTotal, !!gr.def.perShell);
+    else if (this.pick) up = loop(['pick1', 'pick2', 'pick3', 'pick2'], 5);
+    else if (this.searchT >= 0 || (this.looting && this.hm.open)) up = loop(['search1', 'search2', 'search3', 'search4'], 3);
+    else if (this.act) up = step(this.act.seq, this.act.t / this.act.dur);
+    else if (this.blockT > 0) up = step(['wall1', 'wall2', 'wall3'] as UpperFrame[], Math.min(0.999, this.blockT));
+    else if (this.extracting) up = this.extractT < 1.6 ? loop(['radio1', 'radio2'], 2) : loop(['wave1', 'wave2', 'wave1', 'idle'], 3);
+    else if (this.doorT > 0) up = 'door';
+    return { up, full: null, legFrame };
+  }
   private doorMid(d: Door): Pt { return [d.hx + Math.cos(d.closed) * d.len / 2, d.hy + Math.sin(d.closed) * d.len / 2]; }
   private interact() {
     let best: Door | null = null, bd = 1.4;
@@ -1025,19 +1076,13 @@ export class RaidScene extends Phaser.Scene {
     if (this.meleeT >= 0) { this.meleeT += dt; if (!this.meleeHit && this.meleeT > this.meleeDef.time * 0.35) { this.meleeHit = true; this.meleeStrike(); } if (this.meleeT > this.meleeDef.time) this.meleeT = -1; }
     const bob = this.clamb ? -Math.sin(Math.min(1, this.clamb.t) * Math.PI) * 14 : speed > 0.2 && this.stance !== 'prone' ? Math.sin(this.elapsed * (running ? 11 : 7)) * (running ? 2 : 0.8) : 0;
     this.roll *= Math.max(0, 1 - dt * 9); this.flinchT -= dt; this.throwAnim += dt; this.doorT -= dt;
-    // which upper-body frame: hit > throw > meds > reload > door > idle
-    let up: UpperFrame = 'idle';
-    const gr = this.gun;
-    if (this.flinchT > 0) up = 'flinch';
-    else if (this.gHeld >= 0) up = 'th1';
-    else if (this.throwAnim < 0.12) up = 'th2';
-    else if (this.throwAnim < 0.45) up = 'th3';
-    else if (this.using || (menu && this.hm.holding) || this.searchT >= 0) up = Math.floor(this.elapsed * 2.5) % 2 ? 'med1' : 'med2';
-    else if (gr.reloading) up = reloadFrame(gr.def.perShell ? (gr.shellTimer / gr.def.perShell) : 1 - gr.reloadLeft / this.reloadTotal, !!gr.def.perShell);
-    else if (this.doorT > 0 || this.clamb || this.blocked) up = 'door';
-    else if (this.pick) up = Math.floor(this.elapsed * 3) % 2 ? 'med1' : 'med2';
-    this.rig.update({ x: vx0, y: vy0, facing: this.facing, vx: this.vx, vy: this.vy, stance: this.stance, running, upper: up, kick: this.kick,
-      roll: this.lean * 0.12 + this.roll, bob }, dt);
+    // night vision flipped (key or menu): swap the goggles layer and play the flip
+    if (this.nv !== this.prevNv) { this.playAct(this.nv === 'off' ? ['nv4', 'nv3', 'nv2', 'nv1'] : ['nv1', 'nv2', 'nv3', 'nv4'], 0.45); this.prevNv = this.nv; this.updateSprite(); }
+    // a pump or bolt gun works its action after each shot
+    if (this.lastShot !== this.shotSeen) { this.shotSeen = this.lastShot; const m = this.gun.def.modes[0]; if (m === 'PUMP' || m === 'BOLT') this.playAct(m === 'PUMP' ? ['pump1', 'pump2', 'pump3'] : ['bolt1', 'bolt2', 'bolt3'], Math.min(0.6, 48 / this.gun.def.rpm)); }
+    const fr = this.pickFrame(dt, menu), up = fr.up, gr = this.gun;
+    this.rig.update({ x: fr.full ? this.x : vx0, y: fr.full ? this.y : vy0, facing: this.facing, vx: this.vx, vy: this.vy, stance: this.stance, running, upper: up, kick: this.kick,
+      roll: this.lean * 0.12 + this.roll, bob, full: fr.full, fullAng: fr.fullAng, legFrame: fr.legFrame }, dt);
     // a mag hits the floor partway through a reload
     if (gr.reloading && !this.magDropped && 1 - gr.reloadLeft / this.reloadTotal > 0.3) {
       this.magDropped = true; const ma = this.facing - 0.9;
