@@ -60,7 +60,7 @@ export class Gun {
     const half = (this.spread(c) * Math.PI) / 180;
     this.loaded.rounds--;
     this.cooldown = 60 / this.def.rpm;
-    if (this.def.modes[0] === 'PUMP') this.pumping = 60 / this.def.rpm;
+    if (this.def.modes[0] === 'PUMP' || this.def.modes[0] === 'BOLT') this.pumping = 60 / this.def.rpm;
     this.bloom = Math.min(this.def.bloomMax, this.bloom + this.def.bloom * (1 - 0.4 * c.ads));
     const out: number[] = [];
     const centre = (rand() * 2 - 1) * half * 0.6;   // the whole shot wanders within the cone…

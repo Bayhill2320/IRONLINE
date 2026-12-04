@@ -1,3 +1,4 @@
+import { lookOf } from '../data/weapons';
 // Builds a character's animation sheets at runtime from per-item layers, so whatever you (or an enemy) wear shows up.
 import Phaser from 'phaser';
 import { item } from '../data/items';
@@ -24,7 +25,7 @@ export function layersFor(body: 'op' | 'co', equip: Partial<Record<string, Stack
   const ar = w(equip.armor); if (ar) out.push(ar);
   if (equip.rig) out.push(...(RIG_LAYERS[equip.rig.id] ?? []));
   const pk = w(equip.pack); if (pk) out.push(pk);
-  if (gun) out.push(`wpn_${gun}`);
+  if (gun) out.push(`wpn_${lookOf(gun)}`);
   out.push(glove);
   const hw = w(equip.helmet); if (hw) { out.push(hw); if (hw === 'hw_highcut_2') out.push('mt_headset'); }
   return out.filter((l) => LAYERS.includes(l));

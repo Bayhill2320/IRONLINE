@@ -104,6 +104,7 @@ export function sfxImpact(m: string, distance = 0) {
   const c = ac(), t = c.currentTime, d = chain(0, 0.5 / (1 + distance / 15));
   if (m === 'brick') { burst(d, t, 0.06, 'bandpass', 2000, 0.5, 0.001, 2); }
   else if (m === 'car') { tone(d, t, 900, 500, 0.12, 0.25, 'triangle'); burst(d, t, 0.05, 'highpass', 3000, 0.3); }
+  else if (m === 'ricochet') { tone(d, t, 2600, 900, 0.32, 0.22, 'sine'); burst(d, t, 0.04, 'highpass', 3500, 0.35); }   // the whine of a glancing round
   else if (m === 'wood' || m === 'door') { burst(d, t, 0.08, 'lowpass', 900, 0.6); }
   else burst(d, t, 0.05, 'bandpass', 1200, 0.3);
 }

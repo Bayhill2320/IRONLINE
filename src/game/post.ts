@@ -8,7 +8,8 @@ type Ctl = { active: boolean };
 export class Post {
   private bloom: (Ctl & { blend: { amount: number } }) | null = null; private grade: Ctl | null = null; private vig: (Ctl & { strength: number; radius: number }) | null = null;
   private fog: Phaser.GameObjects.TileSprite; private fog2: Phaser.GameObjects.TileSprite; private grain: HTMLCanvasElement; private gctx: CanvasRenderingContext2D; private gT = 0; private t = 0;
-  private fps: HTMLDivElement;
+  private fps: HTMLDivElement; private nvm: Ctl & { colorMatrix: any } | null = null; private tube: HTMLDivElement;
+  vision: 'off' | 'green' | 'white' | 'thermal' = 'off';
   constructor(private scene: Phaser.Scene, private haze: number) {
     const cam = scene.cameras.main as Phaser.Cameras.Scene2D.Camera & { filters?: { external: any } };
     try {
@@ -16,6 +17,7 @@ export class Post {
       const pf = ext.addParallelFilters(); pf.top.addThreshold(0.72, 1); pf.top.addBlur(1, 2, 2, 1.2); pf.blend.blendMode = Phaser.BlendModes.ADD; this.bloom = pf;
       const cm = ext.addColorMatrix(); cm.colorMatrix.saturate(-0.14); cm.colorMatrix.contrast(0.08, true); cm.colorMatrix.brightness(1.02, true); this.grade = cm;
       this.vig = ext.addVignette(0.5, 0.5, 0.75, 0.35, 0x050607);
+      this.nvm = ext.addColorMatrix(); this.nvm!.active = false;
     } catch { /* filters unavailable (very old GPU): carry on without them */ }
     // fog: two layers of soft noise sliding past each other, under the light map so it only shows where you can see
     if (!scene.textures.exists('fognoise')) scene.textures.addCanvas('fognoise', fogNoise(256));
@@ -24,6 +26,7 @@ export class Post {
     this.grain = document.createElement('canvas'); this.grain.width = 192; this.grain.height = 108; this.grain.className = 'grain';
     this.gctx = this.grain.getContext('2d')!; document.body.append(this.grain);
     this.fps = document.createElement('div'); this.fps.className = 'fpsc'; document.body.append(this.fps);
+    this.tube = document.createElement('div'); this.tube.className = 'nvtube'; document.body.append(this.tube);
     this.apply();
   }
   apply() {
@@ -32,8 +35,24 @@ export class Post {
     if (this.grade) this.grade.active = s.grading;
     if (this.vig) { this.vig.active = s.vignette > 0.01; this.vig.strength = s.vignette; }
     this.fog.setVisible(s.fog > 0.01); this.fog2.setVisible(s.fog > 0.01);
-    this.grain.style.display = s.grain > 0.01 ? 'block' : 'none'; this.grain.style.opacity = String(s.grain * 0.32);
+    const nv = this.vision === 'green' || this.vision === 'white';
+    if (this.bloom && nv) { this.bloom.active = true; this.bloom.blend.amount = Math.max(0.9, s.bloom * 1.6); }   // lights and muzzle flashes flare under NV
+    this.grain.style.display = s.grain > 0.01 || nv ? 'block' : 'none'; this.grain.style.opacity = String(this.vision === 'green' ? 0.5 : this.vision === 'white' ? 0.28 : s.grain * 0.32);
     this.fps.style.display = s.showFps ? 'block' : 'none';
+  }
+  /**
+   * Night vision and thermal (0.6.5). Green: the classic tube, grainy, narrow. White: white phosphor, crisper, wider.
+   * Thermal: the world goes dim grey and anything warm glows white (the glow itself is drawn by the raid).
+   */
+  setVision(v: 'off' | 'green' | 'white' | 'thermal') {
+    this.vision = v; const m = this.nvm;
+    if (m) {
+      m.active = v !== 'off';
+      const L = (r: number, g: number, b: number) => [0.3 * r, 0.59 * r, 0.11 * r, 0, 0, 0.3 * g, 0.59 * g, 0.11 * g, 0, 0, 0.3 * b, 0.59 * b, 0.11 * b, 0, 0, 0, 0, 0, 1, 0];
+      if (v === 'green') m.colorMatrix.set(L(0.35, 1.9, 0.45)); else if (v === 'white') m.colorMatrix.set(L(1.55, 1.6, 1.7)); else if (v === 'thermal') m.colorMatrix.set(L(0.5, 0.5, 0.52));
+    }
+    this.tube.className = `nvtube ${v === 'off' ? '' : 'on ' + v}`;
+    this.apply();
   }
   update(dt: number, wind: number) {
     this.t += dt; const cam = this.scene.cameras.main, v = cam.worldView;
@@ -44,7 +63,7 @@ export class Post {
         f.setAlpha(settings.fog * this.haze * a);
       }
     }
-    if (settings.grain > 0.01 && (this.gT += dt) > 0.045) {
+    if ((settings.grain > 0.01 || this.vision === 'green' || this.vision === 'white') && (this.gT += dt) > 0.045) {
       this.gT = 0; const g = this.gctx, im = g.createImageData(192, 108), d = im.data;
       for (let i = 0; i < d.length; i += 4) { const n = (Math.random() * 255) | 0; d[i] = d[i + 1] = d[i + 2] = n; d[i + 3] = 255; }
       g.putImageData(im, 0, 0);
@@ -52,7 +71,7 @@ export class Post {
     if (settings.showFps) this.fps.textContent = `${Math.round(this.scene.game.loop.actualFps)} FPS`;
     void PPM;
   }
-  destroy() { this.grain.remove(); this.fps.remove(); }
+  destroy() { this.grain.remove(); this.fps.remove(); this.tube.remove(); }
 }
 
 /** Soft tileable cloud noise for the fog. */

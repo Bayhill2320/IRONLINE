@@ -1,15 +1,18 @@
 // What you carry: equipped slots plus pockets, rig, backpack and a small secure pouch.
 // Every container is a row of slots; each slot holds one stack. Pure and testable.
 import { AttachSlot, ITEMS, item } from '../data/items';
+import { isSidearm, WEAPONS } from '../data/weapons';
 
 export interface Stack { uid: number; id: string; n: number; mods?: Partial<Record<AttachSlot, string>>; found?: boolean; ins?: 'premium' | 'cheap' }
-export type Equip = 'primary' | 'pistol' | 'helmet' | 'armor' | 'rig' | 'pack';
+export type Equip = 'primary' | 'pistol' | 'melee' | 'helmet' | 'armor' | 'rig' | 'pack';
 export type Box = 'pockets' | 'rig' | 'pack' | 'secure';
 export interface Kit { equip: Partial<Record<Equip, Stack>>; pockets: (Stack | null)[]; rig: (Stack | null)[]; pack: (Stack | null)[]; secure: (Stack | null)[] }
-export const EQUIP_CAT: Record<Equip, string> = { primary: 'weapon', pistol: 'weapon', helmet: 'helmet', armor: 'armor', rig: 'rig', pack: 'pack' };
+export const EQUIP_CAT: Record<Equip, string> = { primary: 'weapon', pistol: 'weapon', melee: 'melee', helmet: 'helmet', armor: 'armor', rig: 'rig', pack: 'pack' };
 
 let uidN = Date.now() % 1e6;
 export const uid = () => ++uidN;
+/** Is a special weapon (LMG) in the primary slot? Then there's no melee slot. */
+export const specialEquipped = (k: Kit) => !!k.equip.primary && !!WEAPONS[item(k.equip.primary.id).gun!]?.special;
 export const mk = (id: string, n = 1, extra: Partial<Stack> = {}): Stack => ({ uid: uid(), id, n: Math.max(1, n), ...extra });
 export const emptyKit = (): Kit => ({ equip: {}, pockets: [null, null, null, null], rig: [], pack: [], secure: [null, null] });
 export const maxStack = (id: string) => ITEMS[id]?.stack ?? (ITEMS[id]?.uses && ITEMS[id].uses! > 1 ? 1 : 1);
@@ -62,9 +65,11 @@ export function removeStack(k: Kit, u: number): Stack | null {
 export function equip(k: Kit, slot: Equip, s: Stack): Stack[] {
   const d = item(s.id), out: Stack[] = [];
   if (d.cat !== EQUIP_CAT[slot]) return [s];
-  if (slot === 'pistol' && d.gun !== 'p19') return [s];
-  if (slot === 'primary' && d.gun === 'p19') return [s];
+  if (slot === 'pistol' && !isSidearm(d.gun)) return [s];
+  if (slot === 'primary' && isSidearm(d.gun)) return [s];
+  if (slot === 'melee' && specialEquipped(k)) return [s];                       // a special weapon leaves no room for melee
   if (k.equip[slot]) out.push(k.equip[slot]!);
+  if (slot === 'primary' && WEAPONS[d.gun!]?.special && k.equip.melee) { out.push(k.equip.melee); delete k.equip.melee; }
   k.equip[slot] = s;
   for (const sp of fitBoxes(k)) { const left = add(k, sp); if (left) out.push(left); }
   return out;

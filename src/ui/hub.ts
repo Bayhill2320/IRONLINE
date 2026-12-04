@@ -1,3 +1,4 @@
+import { lookOf } from '../data/weapons';
 // The Hub between raids (approved designs): Stash · Traders · Insurance · Workbench · Operator · Gunsmith,
 // then Raid select (risk level) and the Raid summary. Everything saves to the profile as you go.
 import { el } from './fx';
@@ -17,7 +18,7 @@ const BASE = import.meta.env.BASE_URL + 'assets/';
 type Tab = 'stash' | 'traders' | 'insurance' | 'workbench' | 'operator' | 'gunsmith';
 const TABS: [Tab, string][] = [['operator', 'OPERATOR'], ['stash', 'STASH'], ['gunsmith', 'GUNSMITH'], ['traders', 'TRADERS'], ['insurance', 'INSURANCE'], ['workbench', 'WORKBENCH']];
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
-const EQ: [Equip, string][] = [['primary', 'PRIMARY'], ['pistol', 'SIDEARM'], ['helmet', 'HEADWEAR'], ['armor', 'ARMOR'], ['rig', 'TACTICAL RIG'], ['pack', 'BACKPACK']];
+const EQ: [Equip, string][] = [['primary', 'PRIMARY'], ['pistol', 'SIDEARM'], ['melee', 'MELEE'], ['helmet', 'HEADWEAR'], ['armor', 'ARMOR'], ['rig', 'TACTICAL RIG'], ['pack', 'BACKPACK']];
 
 function stashLoot(p: Profile): Loot { return { name: 'Stash', kind: 'container', items: p.stash, x: 0, y: 0 }; }
 const toLoc = (l: string) => (l.startsWith('stash:') ? `loot:${l.slice(6)}` : l);
@@ -93,14 +94,14 @@ export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Pro
       const g = p.kit.equip.primary;
       if (!g) return '<div class="hub-empty">Equip a primary weapon first (Operator).</div>';
       const d = item(g.id), base = WEAPONS[d.gun!], mods = Object.values(g.mods ?? {}).filter(Boolean).map((m) => item(m!).attach!.mods), cur = withMods(base, mods);
-      const SL: [AttachSlot, string][] = [['optic', 'OPTIC'], ['muzzle', 'MUZZLE'], ['under', 'UNDER'], ['light', 'RAIL · LIGHT']];
+      const SL: [AttachSlot, string][] = [['optic', 'OPTIC'], ['muzzle', 'MUZZLE'], ['under', 'UNDER'], ['light', 'RAIL · LIGHT'], ['laser', 'LASER']];
       const parts = Object.values(ITEMS).filter((x) => x.attach && x.attach.guns.includes(d.gun!));
       const stat = (n: string, a: number, b: number, lowerBetter = true, f = (v: number) => v.toFixed(2)) => {
         const better = lowerBetter ? b < a : b > a, diff = Math.abs(b - a) > 1e-6;
         return `<div><span>${n}</span><b>${f(b)}</b>${diff ? `<em style="color:${better ? 'var(--ok)' : 'var(--acc)'}">${better ? '▲' : '▼'}</em>` : ''}</div>`;
       };
       return `<div class="hub-cols"><div class="hub-col" style="flex:1"><h3>${d.name.toUpperCase()}</h3>
-        <div class="gs-gun"><img src="${BASE}img/hud_${d.gun}.png" alt=""></div>
+        <div class="gs-gun"><img src="${BASE}img/hud_${lookOf(d.gun!)}.png" alt=""></div>
         <div class="gs-slots">${SL.map(([k, n]) => { const m = g.mods?.[k]; const ok = parts.some((x) => x.attach!.slot === k);
           return `<div class="gs-slot ${ok ? '' : 'na'}"><span>${n}</span><b>${m ? item(m).name : ok ? 'Empty' : 'Not on this gun'}</b>${m ? `<a data-act="detach" data-k="${k}">Remove</a>` : ''}</div>`; }).join('')}</div>
         <div class="gs-stats">${stat('ADS spread °', base.ads, cur.ads)}${stat('Hip spread °', base.hip, cur.hip)}${stat('Bloom per shot', base.bloom, cur.bloom)}${stat('Kick', base.kick, cur.kick, true, (v) => v.toFixed(0))}

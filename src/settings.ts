@@ -53,7 +53,7 @@ export function resetSettings() { const keep = settings.seenIntro; Object.assign
 export const ACTIONS: [string, string][] = [
   ['W', 'Move forward'], ['S', 'Move back'], ['A', 'Move left'], ['D', 'Move right'], ['SHIFT', 'Sprint'], ['C', 'Crouch'], ['Z', 'Prone'],
   ['Q', 'Lean left'], ['E', 'Lean right'], ['F', 'Interact · doors, loot, stairs, extract'], ['R', 'Reload'], ['X', 'Fire mode'], ['T', 'Check magazine'],
-  ['ONE', 'Primary weapon'], ['TWO', 'Sidearm'], ['G', 'Throw grenade (hold)'], ['B', 'Next grenade type'], ['L', 'Flashlight'],
+  ['ONE', 'Primary weapon'], ['TWO', 'Sidearm'], ['G', 'Throw grenade (hold)'], ['B', 'Next grenade type'], ['L', 'Flashlight'], ['V', 'Melee · kick a locked door'], ['SPACE', 'Clamber over a low wall'], ['N', 'Night vision'], ['K', 'Weapon laser'],
   ['FOUR', 'Bandage'], ['SEVEN', 'Painkillers'], ['TAB', 'Inventory'], ['M', 'Map'], ['H', 'Hide HUD'], ['BACKTICK', 'Debug overlay'],
 ];
 export const bound = (action: string) => settings.binds[action] ?? action;

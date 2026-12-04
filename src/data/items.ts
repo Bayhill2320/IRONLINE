@@ -3,10 +3,10 @@
 import type { MedId } from '../sim/medical';
 import type { NadeKind } from '../sim/grenade';
 
-export type Cat = 'weapon' | 'ammo' | 'med' | 'nade' | 'helmet' | 'armor' | 'rig' | 'pack' | 'attachment' | 'valuable' | 'task' | 'cash';
+export type Cat = 'weapon' | 'ammo' | 'med' | 'nade' | 'helmet' | 'armor' | 'rig' | 'pack' | 'attachment' | 'valuable' | 'task' | 'cash' | 'melee' | 'gear';
 export type Trader = 'doyle' | 'mae' | 'ruiz' | 'okafor';
-export type AttachSlot = 'optic' | 'muzzle' | 'under' | 'light';
-export interface AttachMods { ads?: number; hip?: number; bloom?: number; kick?: number; loud?: number; suppressed?: boolean; adsTime?: number; look?: number }
+export type AttachSlot = 'optic' | 'muzzle' | 'under' | 'light' | 'laser';
+export interface AttachMods { ads?: number; hip?: number; bloom?: number; kick?: number; loud?: number; suppressed?: boolean; adsTime?: number; look?: number; thermal?: boolean; laser?: boolean }
 
 export interface ItemDef {
   id: string; name: string; short?: string; cat: Cat; kg: number; value: number; stack?: number; desc?: string;
@@ -14,6 +14,8 @@ export interface ItemDef {
   cal?: string;                         // ammo: calibre it feeds
   med?: MedId; uses?: number;           // meds: uses per item
   nade?: NadeKind;
+  melee?: { dmg: number; time: number; reach: number };   // melee weapons
+  nv?: 'green' | 'white';               // night vision: carry it, press N
   armor?: { cls: number; head?: boolean };  // armour class 2..6 (helmet if head)
   slots?: number;                       // rig/pack/pockets capacity (stacks)
   wear?: string;                        // sprite layer id
@@ -27,6 +29,10 @@ const I: ItemDef[] = [
   { id: 'hx4_worn', name: 'HX-4 Carbine (worn)', short: 'HX-4 worn', cat: 'weapon', kg: 3.3, value: 1400, gun: 'hx4', desc: 'Beat-up but it runs.' },
   { id: 'sv47', name: 'SV-47', cat: 'weapon', kg: 3.6, value: 2600, gun: 'sv47', sold: { by: 'doyle', tier: 1 } },
   { id: 'mx9s', name: 'MX9-S', cat: 'weapon', kg: 2.9, value: 2400, gun: 'mx9s', sold: { by: 'doyle', tier: 1 } },
+  { id: 'rk74', name: 'RK-74 LMG', cat: 'weapon', kg: 7.9, value: 7800, gun: 'rk74', desc: 'Special weapon: a 100-round belt. Takes your primary AND melee slots. Slow to aim and turn.', sold: { by: 'doyle', tier: 3 } },
+  { id: 'k98m', name: 'Kestrel bolt rifle', cat: 'weapon', kg: 4.4, value: 5200, gun: 'k98m', desc: 'Bolt-action 7.62×51. One shot, one kill at long range. Lead moving targets.', sold: { by: 'doyle', tier: 2 } },
+  { id: 'sa12', name: 'SA-12 Autoloader', cat: 'weapon', kg: 3.6, value: 2900, gun: 'sa12', desc: 'Semi-auto 12 gauge. Fast follow-ups, shell-by-shell reload. Breaches locks.', sold: { by: 'doyle', tier: 2 } },
+  { id: 'r6', name: 'R6 Revolver', cat: 'weapon', kg: 1.1, value: 1300, gun: 'r6', desc: '.357 Magnum sidearm. Hits hard, six shots, loads one at a time.', sold: { by: 'doyle', tier: 1 } },
   { id: 'm12', name: 'Model 12', cat: 'weapon', kg: 3.4, value: 1100, gun: 'm12', sold: { by: 'doyle', tier: 1 } },
   { id: 'warden', name: 'AR-68 Warden', cat: 'weapon', kg: 4.9, value: 5200, gun: 'warden', sold: { by: 'doyle', tier: 3 } },
   { id: 'p19', name: 'P19', cat: 'weapon', kg: 0.8, value: 600, gun: 'p19', sold: { by: 'doyle', tier: 1 } },
@@ -35,6 +41,7 @@ const I: ItemDef[] = [
   { id: 'a762', name: '7.62×39 FMJ', short: '7.62×39', cat: 'ammo', kg: 0.016, value: 2, stack: 120, cal: '7.62×39', sold: { by: 'doyle', tier: 1 } },
   { id: 'a9', name: '9×19 FMJ', short: '9mm', cat: 'ammo', kg: 0.012, value: 1, stack: 150, cal: '9×19', sold: { by: 'doyle', tier: 1 } },
   { id: 'a12', name: '12 ga 00 buck', short: '12 ga', cat: 'ammo', kg: 0.04, value: 3, stack: 40, cal: '12 ga', sold: { by: 'doyle', tier: 1 } },
+  { id: 'a357', name: '.357 Magnum', short: '.357', cat: 'ammo', kg: 0.016, value: 3, stack: 60, cal: '.357', sold: { by: 'doyle', tier: 1 } },
   { id: 'a308', name: '7.62×51 M80', short: '7.62×51', cat: 'ammo', kg: 0.025, value: 5, stack: 80, cal: '7.62×51', sold: { by: 'doyle', tier: 2 } },
   // ---- meds
   { id: 'bandage', name: 'Bandage', cat: 'med', kg: 0.05, value: 60, med: 'bandage', uses: 1, stack: 6, sold: { by: 'mae', tier: 1 } },
@@ -67,6 +74,15 @@ const I: ItemDef[] = [
   { id: 'm_supp', name: 'Suppressor', cat: 'attachment', kg: 0.5, value: 1600, attach: { slot: 'muzzle', guns: ['hx4', 'sv47', 'warden', 'p19'], mods: { suppressed: true, loud: -0.7, kick: -1 } }, sold: { by: 'doyle', tier: 3 } },
   { id: 'm_brake', name: 'Muzzle brake', cat: 'attachment', kg: 0.15, value: 500, attach: { slot: 'muzzle', guns: ['hx4', 'sv47', 'warden'], mods: { kick: -3, bloom: -0.12, loud: 0.15 } }, sold: { by: 'doyle', tier: 1 } },
   { id: 'u_vfg', name: 'Vertical grip', cat: 'attachment', kg: 0.1, value: 260, attach: { slot: 'under', guns: ['hx4', 'sv47', 'mx9s', 'warden'], mods: { bloom: -0.08, hip: -0.15 } }, sold: { by: 'doyle', tier: 1 } },
+  { id: 'o_thermal', name: 'Thermal scope', cat: 'attachment', kg: 0.9, value: 9500, desc: 'White-hot thermal while aiming: people and animals glow through grass, smoke and the dark, but not through walls.', attach: { slot: 'optic', guns: ['hx4', 'sv47', 'warden', 'k98m', 'rk74'], mods: { ads: -0.2, adsTime: 0.1, look: 3, thermal: true } }, sold: { by: 'doyle', tier: 3 } },
+  { id: 'x_laser', name: 'Laser module', cat: 'attachment', kg: 0.12, value: 650, desc: 'A visible red laser (K to toggle). Tighter hip-fire, but anyone looking down the beam can see it.', attach: { slot: 'laser', guns: ['hx4', 'sv47', 'mx9s', 'm12', 'warden', 'p19', 'rk74', 'sa12', 'r6', 'k98m'], mods: { hip: -0.5, laser: true } }, sold: { by: 'ruiz', tier: 1 } },
+  // ---- melee (0.6.5): V to strike; quiet. A special weapon leaves no room for one.
+  { id: 'knife', name: 'Combat knife', cat: 'melee', kg: 0.3, value: 180, melee: { dmg: 55, time: 0.4, reach: 1.3 }, desc: 'Quick and quiet. From behind, on someone who hasn\'t seen you, it\'s a takedown.', sold: { by: 'ruiz', tier: 1 } },
+  { id: 'hatchet', name: 'Hatchet', cat: 'melee', kg: 0.9, value: 260, melee: { dmg: 80, time: 0.65, reach: 1.5 }, desc: 'Slower swing, heavier hit. Also good for kicking in locks.', sold: { by: 'ruiz', tier: 1 } },
+  // ---- night vision (0.6.5): carry it anywhere in your kit, N to flip it down
+  { id: 'nv_g2', name: 'NV goggles (Gen 2)', cat: 'gear', kg: 0.6, value: 3800, nv: 'green', desc: 'Classic green image tube. Bright at night, grainy, narrow view. Flares near lights and muzzle flash.', sold: { by: 'ruiz', tier: 2 } },
+  { id: 'nv_wp', name: 'NV goggles (white phosphor)', cat: 'gear', kg: 0.55, value: 8800, nv: 'white', desc: 'Crisp grey-white image with less grain and a wider view.', sold: { by: 'ruiz', tier: 3 } },
+  { id: 'lockpick', name: 'Lockpick set', cat: 'gear', kg: 0.05, value: 240, stack: 1, desc: 'Opens a locked door quietly in about 8 s. Moving or shooting stops you.', sold: { by: 'ruiz', tier: 1 } },
   { id: 'l_light', name: 'Weapon light', cat: 'attachment', kg: 0.15, value: 300, attach: { slot: 'light', guns: ['hx4', 'sv47', 'mx9s', 'm12', 'warden', 'p19'], mods: {} }, sold: { by: 'ruiz', tier: 1 } },
   // ---- valuables and barter (sell them)
   { id: 'cash', name: 'Cash', cat: 'cash', kg: 0.001, value: 1, stack: 100000 },
@@ -94,4 +110,4 @@ const I: ItemDef[] = [
 ];
 export const ITEMS: Record<string, ItemDef> = Object.fromEntries(I.map((d) => [d.id, d]));
 export const item = (id: string) => ITEMS[id];
-export const AMMO_FOR: Record<string, string> = { '5.56×45': 'a556', '7.62×39': 'a762', '9×19': 'a9', '12 ga': 'a12', '7.62×51': 'a308' };
+export const AMMO_FOR: Record<string, string> = { '5.56×45': 'a556', '7.62×39': 'a762', '9×19': 'a9', '12 ga': 'a12', '7.62×51': 'a308', '.357': 'a357' };

@@ -1,3 +1,4 @@
+import { lookOf } from '../data/weapons';
 import { WEARBOX } from '../data/wearbox';
 // INVENTORY tab of the in-raid screen (approved Inventory & loot design): YOU | rig + pockets + backpack + secure | the body or container.
 // Drag to move, Shift-click to send across, F takes everything.
@@ -14,19 +15,22 @@ const GLYPH: Record<string, string> = {
   cash: '<rect x="6" y="12" width="32" height="16" rx="2"/><circle cx="22" cy="20" r="4"/>',
   task: '<rect x="10" y="10" width="24" height="20" rx="1"/><line x1="10" y1="16" x2="34" y2="16"/>',
   attachment: '<rect x="8" y="16" width="28" height="8" rx="2"/><circle cx="16" cy="20" r="2"/>',
+  melee: '<path d="M8 30 L30 8 L34 12 L14 32 Z"/><line x1="12" y1="26" x2="18" y2="32"/>',
+  gear: '<circle cx="15" cy="20" r="7"/><circle cx="29" cy="20" r="7"/><line x1="22" y1="20" x2="22" y2="20"/>',
+  game: '<path d="M10 26 Q22 6 34 26 Q22 32 10 26 Z"/>',
 };
 const WEAR_ICON: Record<string, string> = { rig_light: 'ch0', rig_assault: 'ch1' };
 
 export function icon(s: Stack, px = 56): string {
   const d = item(s.id);
-  if (d.cat === 'weapon') return `<img class="ic-w" src="${B}img/hud_${d.gun}.png" alt="" style="max-width:${px + 10}px">`;
+  if (d.cat === 'weapon') return `<img class="ic-w" src="${B}img/hud_${lookOf(d.gun!)}.png" alt="" style="max-width:${px + 10}px">`;
   const w = WEAR_ICON[s.id] ?? d.wear;
   if (w) {
     const [x0, y0, x1, y1] = WEARBOX[w] ?? [20, 20, 140, 140], side = Math.max(x1 - x0, y1 - y0, 14), k = (px * 0.9) / side;
     const ox = (px - (x1 - x0) * k) / 2 - x0 * k, oy = (px - (y1 - y0) * k) / 2 - y0 * k;
     return `<span class="ic-l" style="width:${px}px;height:${px}px;background-image:url(${B}img/wear/${w}.png);background-size:${2880 * k}px ${480 * k}px;background-position:${ox}px ${oy}px"></span>`;
   }
-  return `<svg width="${px * 0.72}" height="${px * 0.66}" viewBox="0 0 44 40" aria-hidden="true"><g fill="none" stroke="#ECEAE4" stroke-width="1.6" opacity=".85">${GLYPH[d.cat] ?? GLYPH.task}</g></svg>`;
+  return `<svg width="${px * 0.72}" height="${px * 0.66}" viewBox="0 0 44 40" aria-hidden="true"><g fill="none" stroke="#ECEAE4" stroke-width="1.6" opacity=".85">${GLYPH[d.id.startsWith('g_') ? 'game' : d.cat] ?? GLYPH.task}</g></svg>`;
 }
 function qty(s: Stack) {
   const d = item(s.id);
@@ -37,7 +41,7 @@ function qty(s: Stack) {
 const slot = (loc: string, s: Stack | null | undefined, extra = '') =>
   s ? `<div class="iv-slot ${extra}" data-loc="${loc}" title="${item(s.id).name} · $${value(s).toLocaleString()}">${icon(s)}<i>${qty(s)}</i>${s.found ? '<b class="f"></b>' : ''}</div>`
     : `<div class="iv-slot empty ${extra}" data-loc="${loc}"></div>`;
-const EQ: [Equip, string][] = [['primary', 'PRIMARY'], ['pistol', 'SIDEARM'], ['helmet', 'HEADWEAR'], ['armor', 'ARMOR'], ['rig', 'TACTICAL RIG'], ['pack', 'BACKPACK']];
+const EQ: [Equip, string][] = [['primary', 'PRIMARY'], ['pistol', 'SIDEARM'], ['melee', 'MELEE'], ['helmet', 'HEADWEAR'], ['armor', 'ARMOR'], ['rig', 'TACTICAL RIG'], ['pack', 'BACKPACK']];
 
 export function inventoryHtml(k: Kit, L: Loot | null, searching: number | null): string {
   const eqRow = (e: Equip, label: string, s: Stack | undefined, pre = 'equip') => `<div class="iv-eq" data-loc="${pre}:${e}">

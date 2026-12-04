@@ -1,6 +1,7 @@
 // Moving items between your kit and whatever you're looting (a body, a container, the ground).
 // Locations are strings: "equip:helmet", "rig:3", "pack:0", "pockets:1", "secure:0", "loot:5", "lootEquip:armor".
 import { item } from '../data/items';
+import { isSidearm } from '../data/weapons';
 import { add, Box, EQUIP_CAT, Equip, fitBoxes, Kit, maxStack, Stack } from './inventory';
 
 export interface Loot { name: string; kind: 'container' | 'body' | 'ground'; items: (Stack | null)[]; equip?: Partial<Record<Equip, Stack>>; x: number; y: number; searched?: boolean }
@@ -24,12 +25,12 @@ export function fits(loc: string, s: Stack): boolean {
   const [w, i] = loc.split(':'), d = item(s.id);
   if (w === 'equip' || w === 'lootEquip') {
     if (d.cat !== EQUIP_CAT[i as Equip]) return false;
-    if (i === 'pistol') return d.gun === 'p19';
-    if (i === 'primary') return d.gun !== 'p19';
+    if (i === 'pistol') return isSidearm(d.gun);
+    if (i === 'primary') return !isSidearm(d.gun);
     return true;
   }
   if (w === 'secure') return d.cat !== 'weapon' && d.cat !== 'armor' && d.cat !== 'pack' && d.cat !== 'rig';
-  if (w === 'rig' || w === 'pockets') return !['weapon', 'armor', 'pack', 'rig', 'helmet'].includes(d.cat) || (d.cat === 'weapon' && d.gun === 'p19');
+  if (w === 'rig' || w === 'pockets') return !['weapon', 'armor', 'pack', 'rig', 'helmet'].includes(d.cat) || (d.cat === 'weapon' && isSidearm(d.gun));
   return true;
 }
 /** Drop something into the loot pile (first free slot, growing for ground piles). */

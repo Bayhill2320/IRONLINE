@@ -1,3 +1,4 @@
+import { lookOf } from '../data/weapons';
 // In-raid HUD v2 (approved): compass, clock + Heat, location callout, Squad-style weapon block,
 // Ready-or-Not-style body status. Plain text on the world, no boxes. H hides it.
 import { el } from './fx';
@@ -58,7 +59,7 @@ export class Hud {
     l.classList.add('on'); clearTimeout(this.locTimer); this.locTimer = window.setTimeout(() => l.classList.remove('on'), 4000);
   }
   weapon(id: string, name: string, modes: string[], mode: string, mags: { f: number; est: boolean }[], cur: number, note = '', shells?: number) {
-    const sil = this.q('.sil') as HTMLImageElement, src = `${import.meta.env.BASE_URL}assets/img/hud_${id}.png`;
+    id = lookOf(id); const sil = this.q('.sil') as HTMLImageElement, src = `${import.meta.env.BASE_URL}assets/img/hud_${id}.png`;
     if (!sil.src.endsWith(`hud_${id}.png`)) sil.src = src;
     this.q('.gname').textContent = name;
     this.q('.mode').innerHTML = modes.map((m) => (m === mode ? `<b>${m}</b>` : m)).join(' ');
