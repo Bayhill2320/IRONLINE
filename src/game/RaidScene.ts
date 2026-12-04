@@ -1257,7 +1257,11 @@ export class RaidScene extends Phaser.Scene {
         // ---- what they sense of you
         const dx = vx0 - a.x, dy = vy0 - a.y, dist = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
         let sees = false, gain = 0;
-        if (same && dist < 70 && f.blind <= 0) {
+        // fairness (0.6.5 playtest): nobody can spot or shoot you from off your screen. They have to step into view first
+        // (1 m in from the edge), so you always have a chance to see who's shooting. Hearing still brings them to you.
+        const wv = this.cameras.main.worldView, M = PPM * 1.0;
+        const onScreen = a.x * PPM > wv.x + M && a.x * PPM < wv.right - M && a.y * PPM > wv.y + M && a.y * PPM < wv.bottom - M;
+        if (same && dist < 70 && f.blind <= 0 && onScreen) {
           const inView = Math.abs(wrapAngle(ang - a.facing)) < (a.state === 'combat' ? 1.6 : 1.15) || dist < 2.5;
           if (inView && clearSight(this.nearSight((a.x + vx0) / 2, (a.y + vy0) / 2, dist / 2 + 1), a.x, a.y, vx0, vy0) && !smokeBlocks(this.smokes, [a.x, a.y], [vx0, vy0])) {
             const lit = this.torch && this.cond.torch > 0, inBeam = lit && Math.abs(wrapAngle(Math.atan2(a.y - this.y, a.x - this.x) - this.facing)) < 20 * D2R && dist < 30;

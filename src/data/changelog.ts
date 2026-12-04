@@ -1,6 +1,7 @@
 // What changed in each build, in plain words for players (shown in Settings → Changelog). Newest first.
 export const CHANGELOG: { v: string; name: string; date: string; items: string[] }[] = [
   { v: '0.6.5', name: 'Gear, mechanics & quality of life', date: 'December 2026', items: [
+    'Fairer fights: enemies can no longer spot or shoot you from off the edge of your screen. They have to step into view first. Gunfire still brings them looking for you.',
     'Calmer, more soldier-like enemies: they pick a piece of cover and stay in it, peek and fire on a steadier rhythm, turn deliberately, and no longer twitch sideways at corners.',
     'Real animals: deer (they graze and lift their heads to stare before they bolt), bucks, rabbits, crows, geese and stray dogs, all drawn properly at true size.',
     'Stray dogs bark when they first see you and trail you for half a minute or so, then lose interest and wander off. Crouch or keep still and they quieten down and sit. Dogs can\'t be hurt.',
