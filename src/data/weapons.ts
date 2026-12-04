@@ -16,7 +16,7 @@ export interface WeaponDef {
   kick: number; shake: number; loud: number;      // gun kick (px), camera shake, how far it's heard (m)
   suppressed: boolean; ammoName: string;
   vel?: number;                                   // muzzle velocity, m/s (0.6.5 bullet travel and drop)
-  look?: string;                                  // borrow another gun's sprite until this one has its own art
+  look?: string;                                  // optional: borrow another gun's sprite (every gun has its own art as of 0.6.8)
   special?: boolean;                              // special weapon: takes the primary AND melee slots
   thermal?: boolean; laser?: boolean;             // from attachments
 }
@@ -43,16 +43,16 @@ export const WEAPONS: Record<string, WeaponDef> = {
   // ---- 0.6.5: more guns
   rk74: { id: 'rk74', name: 'RK-74 LMG', caliber: '5.56×45', slot: 'primary', modes: ['AUTO'], rpm: 720, mag: 100, mags: 1, reload: 5.2,
     damage: 34, pellets: 1, pen: 0.64, falloff: [140, 450], hip: 3.6, ads: 0.9, bloom: 0.22, bloomMax: 5.5, recover: 3.5, moveSpread: 2.6,
-    speed: 0.84, turn: 0.7, adsTime: 0.55, kick: 6, shake: 0.0022, loud: 170, suppressed: false, ammoName: '5.56 FMJ (belt)', vel: 900, look: 'sv47', special: true },
+    speed: 0.84, turn: 0.7, adsTime: 0.55, kick: 6, shake: 0.0022, loud: 170, suppressed: false, ammoName: '5.56 FMJ (belt)', vel: 900, special: true },
   k98m: { id: 'k98m', name: 'KESTREL BOLT RIFLE', caliber: '7.62×51', slot: 'primary', modes: ['BOLT'], rpm: 45, mag: 5, mags: 3, reload: 3.4,
     damage: 98, pellets: 1, pen: 0.94, falloff: [500, 1200], hip: 5.0, ads: 0.06, bloom: 1.4, bloomMax: 5, recover: 3, moveSpread: 3,
-    speed: 0.92, turn: 0.7, adsTime: 0.5, kick: 14, shake: 0.0045, loud: 220, suppressed: false, ammoName: '7.62×51 M80', vel: 820, look: 'warden' },
+    speed: 0.92, turn: 0.7, adsTime: 0.5, kick: 14, shake: 0.0045, loud: 220, suppressed: false, ammoName: '7.62×51 M80', vel: 820 },
   sa12: { id: 'sa12', name: 'SA-12 AUTOLOADER', caliber: '12 ga', slot: 'primary', modes: ['SEMI'], rpm: 240, mag: 5, mags: 0, reload: 0, perShell: 0.5,
     damage: 12, pellets: 9, pen: 0.2, falloff: [12, 30], hip: 4.4, ads: 3.6, bloom: 0.9, bloomMax: 3, recover: 4, moveSpread: 0.7,
-    speed: 0.97, turn: 0.98, adsTime: 0.3, kick: 10, shake: 0.004, loud: 180, suppressed: false, ammoName: '00 buckshot', vel: 400, look: 'm12' },
+    speed: 0.97, turn: 0.98, adsTime: 0.3, kick: 10, shake: 0.004, loud: 180, suppressed: false, ammoName: '00 buckshot', vel: 400 },
   r6: { id: 'r6', name: 'R6 REVOLVER', caliber: '.357', slot: 'sidearm', modes: ['SEMI'], rpm: 200, mag: 6, mags: 0, reload: 0, perShell: 0.45,
     damage: 40, pellets: 1, pen: 0.4, falloff: [30, 90], hip: 2.3, ads: 0.7, bloom: 1.0, bloomMax: 4.5, recover: 6, moveSpread: 0.8,
-    speed: 1.08, turn: 1.2, adsTime: 0.16, kick: 8, shake: 0.002, loud: 140, suppressed: false, ammoName: '.357 Magnum', vel: 430, look: 'p19' },
+    speed: 1.08, turn: 1.2, adsTime: 0.16, kick: 8, shake: 0.002, loud: 140, suppressed: false, ammoName: '.357 Magnum', vel: 430 },
 };
 // muzzle velocities for the original six
 Object.assign(WEAPONS.hx4, { vel: 910 }); Object.assign(WEAPONS.sv47, { vel: 715 }); Object.assign(WEAPONS.mx9s, { vel: 380 });
