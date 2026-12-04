@@ -60,3 +60,20 @@ export function wait(ms: number, skippable = false): Promise<void> {
     if (skippable) { addEventListener('keydown', done); addEventListener('pointerdown', done); }
   });
 }
+
+/**
+ * An in-game "are you sure?" box. Browser pop-ups (confirm/alert) are blocked when the game runs inside the
+ * claude.ai page, so they silently answered "no"; this works everywhere. Resolves true for the first button.
+ */
+export function ask(text: string, yes = 'YES', no = 'CANCEL'): Promise<boolean> {
+  return new Promise((res) => {
+    const box = el('div', 'askbox overlay', `<div><p>${text}</p><nav><button type="button" data-a="y">${yes}</button>${no ? `<button type="button" data-a="n" class="dim">${no}</button>` : ''}</nav></div>`);
+    const done = (v: boolean) => { removeEventListener('keydown', key, true); box.remove(); res(v); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } if (e.key === 'Enter') { e.stopPropagation(); done(true); } };
+    box.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button') as HTMLElement | null; if (b) done(b.dataset.a === 'y'); });
+    addEventListener('keydown', key, true);
+    document.body.append(box); (box.querySelector('button') as HTMLButtonElement).focus();
+  });
+}
+/** A message with just OK (replaces window.alert). */
+export const tell = (text: string) => ask(text, 'OK', '').then(() => undefined);

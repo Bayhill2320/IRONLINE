@@ -2,7 +2,7 @@ import { marks, setCtx, tip } from './itemtip';
 import { isSidearm, lookOf } from '../data/weapons';
 // The Hub between raids (approved designs): Stash · Traders · Insurance · Workbench · Operator · Gunsmith,
 // then Raid select (risk level) and the Raid summary. Everything saves to the profile as you go.
-import { el } from './fx';
+import { ask, el } from './fx';
 import { icon } from './inventory';
 import { sfxClick, sfxReload } from '../audio';
 import { AttachSlot, item, ITEMS, Trader } from '../data/items';
@@ -234,9 +234,12 @@ export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Pro
       }
       if (k === 'refill') { fillTest(p); say('Stash refilled: everything in the game'); return changed(); }
       if (k === 'test') {
-        if (!p.test && !window.confirm('Turn on TEST MODE? Every gun, item and upgrade is unlocked with $10M, and nothing is lost when you die. Your real profile is set aside and comes back exactly as it was when you turn test mode off.')) return;
-        const np = setTest(p, !p.test); delete p.test; Object.assign(p, np);
-        say(p.test ? 'Test mode on: everything is in your stash' : 'Test mode off: your real profile is back'); return changed();
+        void (p.test ? Promise.resolve(true) : ask('Turn on TEST MODE? Every gun, attachment, armour and item is unlocked with $10M, and nothing is lost when you die. Your real profile is set aside and comes back exactly as it was when you turn test mode off.', 'TURN ON')).then((ok) => {
+          if (!ok) return;
+          const np = setTest(p, !p.test); delete p.test; Object.assign(p, np);
+          say(p.test ? 'Test mode on: everything is in your stash' : 'Test mode off: your real profile is back'); changed();
+        });
+        return;
       }
       if (k === 'export') {
         const blob = new Blob([exportSave(p)], { type: 'application/json' }), a = document.createElement('a');
@@ -247,9 +250,9 @@ export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Pro
         f.onchange = async () => { try { const np = importSave(await f.files![0].text()); Object.assign(p, np); say('Save imported'); changed(); } catch { say('That file is not an IRONLINE save'); } };
         f.click(); return;
       }
-      if (k === 'reset') { if (!confirmReset()) return; Object.assign(p, newProfile()); say('New profile started'); return changed(); }
+      if (k === 'reset') { void confirmReset().then((ok) => { if (!ok) return; Object.assign(p, newProfile()); say('New profile started'); changed(); }); return; }
     }
-    function confirmReset() { return window.confirm('Start a new profile? Your current stash, money and progress will be replaced. (Export first if you want to keep it.)'); }
+    function confirmReset() { return ask('Start a new profile? Your current stash, money and progress will be replaced. (Export first if you want to keep it.)', 'START OVER'); }
     render();
   });
 }
@@ -280,9 +283,10 @@ export function raidSelect(root: HTMLElement, p: Profile): Promise<DeployChoice 
       if (a.dataset.act === 'risk') { risk = a.dataset.k as Risk; return render(); }
       if (a.dataset.act === 'back') { s.remove(); return resolve(null); }
       if (a.dataset.act === 'go') {
-        if (!p.kit.equip.primary && !p.kit.equip.pistol) { if (!window.confirm('You have no weapon equipped. Deploy anyway?')) return; }
         if (RISK[risk].fee > p.bank) { a.textContent = 'NOT ENOUGH FOR THE ENTRY FEE'; return; }
-        p.bank -= RISK[risk].fee; save(p); s.remove(); resolve({ risk, light, weather });
+        const go = () => { p.bank -= RISK[risk].fee; save(p); s.remove(); resolve({ risk, light, weather }); };
+        if (!p.kit.equip.primary && !p.kit.equip.pistol) { void ask('You have no weapon equipped. Deploy anyway?', 'DEPLOY').then((ok) => { if (ok) go(); }); return; }
+        go();
       }
     });
     render();

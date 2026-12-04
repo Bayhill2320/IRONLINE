@@ -1,6 +1,6 @@
 // The full Settings screen (main menu and pause menu): Gameplay, Controls, Video, Audio, Accessibility, Save, Changelog.
 // Style A: plain text on a dark backdrop, one orange accent, no boxes. Every change applies and saves immediately.
-import { el } from './fx';
+import { ask, el } from './fx';
 import { sfxClick } from '../audio';
 import { ACTIONS, applyPreset, bound, DEFAULTS, keyLabel, keyName, Quality, resetSettings, saveSettings, settings, Settings } from '../settings';
 import { CHANGELOG } from '../data/changelog';
@@ -76,7 +76,7 @@ export function openSettings(local: SaveHooks = {}, start: Tab = 'gameplay'): Pr
       const a = t.dataset.a;
       if (a === 'close') return close();
       if (a === 'keys') { settings.binds = {}; saveSettings(); return render(); }
-      if (a === 'reset') { if (window.confirm('Put every setting back to its default? (Your profile is not touched.)')) { resetSettings(); render(); } return; }
+      if (a === 'reset') { void ask('Put every setting back to its default? (Your profile is not touched.)', 'RESET').then((ok) => { if (ok) { resetSettings(); render(); } }); return; }
       if (a === 'export') return hooks.exportSave?.();
       if (a === 'import') return hooks.importSave?.();
       if (a === 'intro') { close(); hooks.replayIntro?.(); }

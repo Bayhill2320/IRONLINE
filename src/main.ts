@@ -5,7 +5,7 @@ import { bayhill, headphones } from './ui/boot';
 import { crawl } from './ui/crawl';
 import { title } from './ui/title';
 import { menu } from './ui/menu';
-import { el } from './ui/fx';
+import { el, tell } from './ui/fx';
 import { RaidScene, RaidResult } from './game/RaidScene';
 import { MENU_TRACKS, playMusic, stopMusic } from './audio';
 import { settings, saveSettings } from './settings';
@@ -79,7 +79,7 @@ async function run() {
   installItemUi();
   const p = load(); save(p);
   saveHooks.exportSave = () => { const blob = new Blob([exportSave(p)], { type: 'application/json' }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ironline-save-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
-  saveHooks.importSave = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,application/json'; f.onchange = async () => { try { Object.assign(p, importSave(await f.files![0].text())); save(p); window.alert('Save imported.'); } catch { window.alert('That file is not an IRONLINE save.'); } }; f.click(); };
+  saveHooks.importSave = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,application/json'; f.onchange = async () => { try { Object.assign(p, importSave(await f.files![0].text())); save(p); void tell('Save imported.'); } catch { void tell('That file is not an IRONLINE save.'); } }; f.click(); };
   let nextHub: 'operator' | 'traders' | 'gunsmith' | 'stash' | null = null;
   for (;;) {
     const choice = nextHub ? 'hub' : await menu(ui, { music: !musicOn }); musicOn = true;
