@@ -12,7 +12,7 @@ export const LAYERS = ['skin1', 'skin0', 'boot1', 'boot0', 'pants_2', 'pants_6',
   'pants_0', 'pants_4', 'pants_11', 'pants_2', 'jacket_0', 'jacket_4', 'jacket_11', 'jacket_2', 'cbot0', 'cbot4', 'ctop1', 'ctop2', 'ctop3', 'ctop4', 'ctop9',
   'hw_boonie_0', 'hw_boonie_11', 'hw_ballcap_11', 'hw_ballcap_13', 'hw_hood', 'fg3', 'fg4', 'ch2', 'arm_carrier_11', 'arm_rig_11', 'skin2', 'skin3', 'wpn_hx4', 'wpn_sv47', 'wpn_mx9s', 'wpn_m12', 'wpn_warden', 'wpn_p19',
   // 0.6.8: own art for the new guns, night-vision goggles (up / down) and hand-held props (knife, hatchet, picks, radio, mag)
-  'wpn_rk74', 'wpn_kestrel', 'wpn_sa12', 'wpn_r6', 'nvu', 'nvd', 'props'];
+  'wpn_rk74', 'wpn_k98m', 'wpn_sa12', 'wpn_r6', 'nvu', 'nvd', 'props'];
 const S = 160, COLS = 18;
 /** Layer sheets are 18 x 7 frames: 0 upper, 1 legs, 2 whole-body, 3-5 actions, 6 extra legs (see tools/anim.py). */
 export const SHEET_W = S * COLS, SHEET_H = S * 7;

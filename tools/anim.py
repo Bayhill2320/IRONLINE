@@ -298,7 +298,8 @@ GUNS = {
     'rk74': dict(segs=[(0, 14, 2.4, 'poly', 'sq'), (14, 36, 3.1, 'gunmetal', 'sq'), (36, 50, 2.7, 'poly', 'sq'),
                        (50, 69, 1.4, 'gunmetal', 'sq'), (69, 74, 2.0, 'gunmetal', 'sq'), (20, 30, 3.4, 'fde', 'sq', 'box'),
                        (18, 34, 1.2, 'gunmetal', 'sq')]),
-    'kestrel': dict(segs=[(0, 30, 2.5, 'walnut', 'sq'), (30, 72, 1.2, 'gunmetal', 'sq'), (22, 46, 2.3, 'black', 'rd'),
+    'k98m': dict(   # Kestrel bolt rifle
+        segs=[(0, 30, 2.5, 'walnut', 'sq'), (30, 72, 1.2, 'gunmetal', 'sq'), (22, 46, 2.3, 'black', 'rd'),
                           (34, 36, 1.2, 'lens_c', 'sq'), (30, 33, 1.0, 'stainless', 'sq', 'bolt')]),
     'sa12': dict(segs=[(0, 15, 2.2, 'poly', 'sq'), (15, 33, 2.6, 'fde', 'sq'), (33, 63, 1.6, 'gunmetal', 'sq'),
                        (34, 46, 2.1, 'poly', 'sq'), (62, 65, 1.9, 'gunmetal', 'sq')]),
