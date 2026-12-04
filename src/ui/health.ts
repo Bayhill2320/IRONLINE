@@ -1,3 +1,4 @@
+import { setCtx } from './itemtip';
 // The HEALTH tab of the in-raid screen (styled after the approved Inventory design: blurred world behind,
 // tabs with an orange underline, quiet cards, 76 px slots). Drag a med onto a body part, then hold the mouse
 // on that part to work through each step. Time keeps running; getting hit interrupts the step you're on.
@@ -9,7 +10,7 @@ import type { Loot } from '../sim/transfer';
 import { BLEED, Body, cantTreat, MED, MedId, MEDS, NAMES, Zone, ZONE_HP, ZONES } from '../sim/medical';
 
 export interface Procedure { id: MedId; zone: Zone; step: number; t: number }
-export interface InvHooks { move(from: string, to: string): void; quick(from: string): void; takeAll(): void; drop(from: string): void }
+export interface InvHooks { move(from: string, to: string): void; quick(from: string): void; takeAll(): void; drop(from: string): void; menu?(loc: string): [string, () => void][] }
 interface View { body: Body; meds: Record<MedId, number>; kit: Kit; loot: Loot | null; searching: number | null }
 
 const ICON: Record<MedId, string> = {
@@ -33,7 +34,8 @@ export class HealthMenu {
   /** Open on a given tab (or toggle). */
   show(tab: 'inv' | 'health') { this.tab = tab; this.toggle(true); }
   toggle(force?: boolean) {
-    this.open = force ?? !this.open; this.root.classList.toggle('on', this.open); document.getElementById('ui')?.classList.toggle('menu-open', this.open);
+    this.open = force ?? !this.open; this.root.classList.toggle('on', this.open);
+    setCtx(this.open && this.inv.menu ? (loc) => { const m = this.inv.menu!(loc); return m.map(([l, f]) => [l, () => { f(); this.render(true); }] as [string, () => void]); } : null); document.getElementById('ui')?.classList.toggle('menu-open', this.open);
     if (!this.open) { this.holding = false; this.endDrag(); } else this.render(true);
   }
   /** Something hurt you: the step you're on starts over. */
@@ -58,7 +60,8 @@ export class HealthMenu {
       const locEl = (e.target as HTMLElement).closest('[data-loc]') as HTMLElement | null;
       if (!locEl || locEl.classList.contains('empty')) return;
       const loc = locEl.dataset.loc!;
-      if (e.shiftKey) { this.inv.quick(loc); this.render(true); return; }
+      if (e.button === 2) return;
+      if (e.shiftKey || e.ctrlKey) { this.inv.quick(loc); this.render(true); return; }
       const ic = locEl.querySelector('.iv-eqic, .iv-slot') ?? locEl;
       const ghost = el('div', 'hm-ghost iv-ghost', ic.innerHTML); document.body.append(ghost);
       this.idrag = { from: loc, ghost }; this.move(e); e.preventDefault(); return;

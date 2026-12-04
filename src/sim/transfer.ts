@@ -2,7 +2,7 @@
 // Locations are strings: "equip:helmet", "rig:3", "pack:0", "pockets:1", "secure:0", "loot:5", "lootEquip:armor".
 import { item } from '../data/items';
 import { isSidearm } from '../data/weapons';
-import { add, Box, EQUIP_CAT, Equip, fitBoxes, Kit, maxStack, Stack } from './inventory';
+import { add, Box, EQUIP_CAT, Equip, fitBoxes, Kit, maxStack, specialEquipped, Stack } from './inventory';
 
 export interface Loot { name: string; kind: 'container' | 'body' | 'ground'; items: (Stack | null)[]; equip?: Partial<Record<Equip, Stack>>; x: number; y: number; searched?: boolean }
 
@@ -43,13 +43,15 @@ export function move(k: Kit, L: Loot | null, from: string, to: string): string |
   const s = get(k, L, from), t = get(k, L, to);
   if (!s) return null;
   if (!fits(to, s)) return `${item(s.id).name} doesn't go there`;
+  if (to === 'equip:melee' && specialEquipped(k)) return 'A special weapon leaves no room for melee';
   if (t && t.id === s.id && maxStack(s.id) > 1 && !to.startsWith('equip')) {
     const mv = Math.min(maxStack(s.id) - t.n, s.n); t.n += mv; s.n -= mv; if (!s.n) set(k, L, from, null); return null;
   }
   if (t && !fits(from, t)) return `No room to swap`;
   set(k, L, to, s); set(k, L, from, t);
   const spill = fitBoxes(k);
-  for (const sp of spill) { if (L) toLoot(L, sp); else add(k, sp); }
+  if (specialEquipped(k) && k.equip.melee) { spill.push(k.equip.melee); delete k.equip.melee; }   // the LMG takes the melee slot too
+  for (const sp of spill) { if (L) toLoot(L, sp); else { const left = add(k, sp); if (left) toLoot({ name: '', kind: 'ground', items: [], x: 0, y: 0 }, left); } }
   return null;
 }
 /** Shift-click: send a stack across to the other side. */
@@ -57,7 +59,7 @@ export function quickMove(k: Kit, L: Loot | null, from: string): string | null {
   const s = get(k, L, from); if (!s) return null;
   if (from.startsWith('loot')) {
     const d = item(s.id), slot = (Object.keys(EQUIP_CAT) as Equip[]).find((e) => !k.equip[e] && fits(`equip:${e}`, s));
-    if (slot && ['helmet', 'armor', 'rig', 'pack', 'weapon'].includes(d.cat)) return move(k, L, from, `equip:${slot}`);
+    if (slot && ['helmet', 'armor', 'rig', 'pack', 'weapon', 'melee'].includes(d.cat)) return move(k, L, from, `equip:${slot}`);
     const left = add(k, s); set(k, L, from, left); return left ? 'No room' : null;
   }
   if (!L) return 'Nothing to put it in';

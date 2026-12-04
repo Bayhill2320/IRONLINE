@@ -32,17 +32,18 @@ export class Hud {
       strip += lab ? `<span class="c" style="left:${d * 4}px">${lab}</span>` : n % 45 === 0 ? `<span style="left:${d * 4}px">${n}</span>` : `<i style="left:${d * 4}px"></i>`;
     }
     this.root.innerHTML = `
-      <div class="compass"><div class="strip">${strip}</div></div><div class="heading"></div>
+      <div class="compass"><div class="strip">${strip}</div><b class="cpin"></b></div><div class="heading"></div><div class="cpinlab"></div>
+      <div class="hitarc"></div><div class="exlist"></div><div class="tipbox"></div>
       <div class="tr"><div class="clock">25:00</div><div class="heat">HEAT <span class="ticks"></span></div>
         <div class="loc"><b></b><span></span></div></div>
       <div class="obj"><small></small><b></b><div class="bar"><i></i></div></div>
       <div class="body"><svg class="fig" width="70" height="111" viewBox="0 0 74 118" aria-label="Body status"></svg>
-        <div class="info"><div class="bloodline"><span>BLOOD</span><b>100%</b><i><u style="width:100%"></u></i></div><div class="status"></div><div class="stance"></div><div class="stam"><i style="width:100%"></i></div><div class="meds"></div></div></div>
+        <div class="info"><div class="bloodline"><span>BLOOD</span><b>100%</b><i><u style="width:100%"></u></i></div><div class="status"></div><div class="stance"></div><div class="sense"><span>NOISE<i><u class="nz"></u></i></span><span>SEEN<i><u class="vz"></u></i></span></div><div class="stam"><i style="width:100%"></i></div><div class="meds"></div></div></div>
       <div class="wpn"><img class="sil" src="${import.meta.env.BASE_URL}assets/img/hud_hx4.png" alt="">
         <div class="name"><span class="gname">HX-4 CARBINE</span> <span class="mode"></span></div><div class="mags"></div>
         <div class="round"></div><div class="nades"></div></div>
       <div class="hit"></div>
-      <div class="help">WASD move · Shift run · C crouch · Z prone · Q/E lean · Right-click aim · Click fire · X fire mode · R reload · T check mag · F doors, stairs, loot · L light · 1/2 weapons · 4 bandage · 7 painkillers · Tab inventory · M map · G grenade (hold to aim) · B grenade type · H hide HUD · Esc pause</div>`;
+      <div class="help">WASD move · Shift run · C crouch · Z prone · Q/E lean · Right-click aim · Click fire · X fire mode · R reload · T check mag · F doors, stairs, loot · L light · 1/2 weapons · 4 bandage · 7 painkillers · Tab inventory · M map · G grenade (hold to aim) · B grenade type · V melee · Space clamber · N night vision · K laser · Alt quiet walk · H hide HUD · Esc pause</div>`;
     parent.append(this.root);
     setTimeout(() => { const h = this.q('.help'); if (h) h.style.opacity = '0'; }, 12000);
   }
@@ -90,6 +91,27 @@ export class Hud {
     const o = this.q('.obj'); o.classList.toggle('on', on);
     if (on) { o.querySelector('small')!.textContent = label; o.querySelector('b')!.textContent = big; (o.querySelector('.bar i') as HTMLElement).style.width = `${Math.round(k * 100)}%`; }
   }
+  /** 0.6.5: how loud you are and how easy you are to see (0..1). */
+  sense(noise: number, seen: number) {
+    const c = (v: number) => (v > 0.7 ? '#E0483E' : v > 0.4 ? '#E8772E' : '#ECEAE4');
+    const n = this.q('.nz'), v = this.q('.vz'); n.style.width = `${Math.round(noise * 100)}%`; n.style.background = c(noise); v.style.width = `${Math.round(seen * 100)}%`; v.style.background = c(seen);
+  }
+  /** A red arc at the screen edge, pointing to where the shot came from (screen angle, radians). */
+  hitFrom(a: number) { const h = this.q('.hitarc'); h.style.transform = `translate(-50%, -50%) rotate(${a}rad)`; h.classList.remove('on'); void h.offsetWidth; h.classList.add('on'); }
+  /** The extract pinned on the map, as a marker on the compass (rel = degrees from where you face; null = none). */
+  pin(rel: number | null, label = '', dist = 0) {
+    const p = this.q('.cpin'), l = this.q('.cpinlab'); const on = rel !== null && Math.abs(rel) < 52;
+    p.style.display = on ? 'block' : 'none'; l.style.display = rel !== null ? 'block' : 'none';
+    if (on) p.style.left = `${210 + rel! * 4}px`;
+    if (rel !== null) l.textContent = `${label} · ${Math.round(dist)} m ${on ? '' : rel! > 0 ? '▶' : '◀'}`;
+  }
+  /** The extracts and what each needs, for the first moments of a raid. */
+  extracts(rows: [string, string, string][]) {
+    const e = this.q('.exlist'); e.innerHTML = `<h4>EXTRACTS</h4>${rows.map(([n, k, r]) => `<div><b>${n}</b><span>${k}</span><em>${r}</em></div>`).join('')}`;
+    e.classList.add('on'); setTimeout(() => e.classList.remove('on'), 14000);
+  }
+  /** One-time tips for the first raid. */
+  tip(t: string) { const b = this.q('.tipbox'); b.textContent = t; b.classList.toggle('on', !!t); }
   hit() { const h = this.q('.hit'); h.classList.add('on'); setTimeout(() => h.classList.remove('on'), 260); }
   toggle() { this.root.classList.toggle('hidden'); }
   destroy() { this.root.remove(); }

@@ -1,4 +1,5 @@
-import { lookOf } from '../data/weapons';
+import { marks, setCtx, tip } from './itemtip';
+import { isSidearm, lookOf } from '../data/weapons';
 // The Hub between raids (approved designs): Stash · Traders · Insurance · Workbench · Operator · Gunsmith,
 // then Raid select (risk level) and the Raid summary. Everything saves to the profile as you go.
 import { el } from './fx';
@@ -8,8 +9,8 @@ import { AttachSlot, item, ITEMS, Trader } from '../data/items';
 import { TASKS, TRADERS } from '../data/tasks';
 import { WEAPONS, withMods } from '../data/weapons';
 import { burden, clone, EQUIP_CAT, Equip, Kit, kitValue, Stack, stacks, value, weight, CARRY } from '../sim/inventory';
-import { buy, sell, sellPrice, stock, trend } from '../sim/economy';
-import { collectInsurance, exportSave, importSave, insureCost, newProfile, Profile, Risk, RISK, save, Settlement, STASH_LEVELS, setTest, fillTest, stashAdd, stashCount, stashTake, tierOf, turnIn, REP_TIERS } from '../sim/profile';
+import { buy, buyPrice, sell, sellPrice, stock, trend } from '../sim/economy';
+import { collectInsurance, repeatLoadout, sortStash, exportSave, importSave, insureCost, newProfile, Profile, Risk, RISK, save, Settlement, STASH_LEVELS, setTest, fillTest, stashAdd, stashCount, stashTake, tierOf, turnIn, REP_TIERS } from '../sim/profile';
 import { Loot, move as invMove, quickMove } from '../sim/transfer';
 import type { RaidResult } from '../game/RaidScene';
 import { NAMES } from '../sim/medical';
@@ -30,7 +31,7 @@ function previewLayers(k: Kit): string[] {
   const ar = w(k.equip.armor); if (ar) out.push(ar);
   if (k.equip.rig) out.push(...(LAYER_RIG[k.equip.rig.id] ?? []));
   const pk = w(k.equip.pack); if (pk) out.push(pk);
-  const g = k.equip.primary ?? k.equip.pistol; if (g) out.push(`wpn_${item(g.id).gun}`);
+  const g = k.equip.primary ?? k.equip.pistol; if (g) out.push(`wpn_${lookOf(item(g.id).gun!)}`);
   out.push('glove_2');
   const hw = w(k.equip.helmet); if (hw) { out.push(hw); if (hw === 'hw_highcut_2') out.push('mt_headset'); }
   return out;
@@ -51,7 +52,7 @@ function drawPreview(cv: HTMLCanvasElement, k: Kit) {
 
 export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Promise<'deploy' | 'menu'> {
   return new Promise((resolve) => {
-    let tab: Tab = start, trader: Trader = 'doyle';
+    let tab: Tab = start, trader: Trader = 'doyle', search = '';
     const s = el('div', 'screen hub fade-in');
     const toast = el('div', 'toast');
     s.innerHTML = `<img class="bg" src="${BASE}img/menu_dusk.png" alt=""><div class="hub-shade"></div><div class="hub-in"></div>`;
@@ -61,20 +62,21 @@ export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Pro
     for (const m of collectInsurance(p, Math.random)) p.mail.push(m);
     if (p.mail.length) { setTimeout(() => say(p.mail.join(' · ')), 300); p.mail = []; }
     save(p);
-    const done = (r: 'deploy' | 'menu') => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); s.remove(); resolve(r); };
+    const done = (r: 'deploy' | 'menu') => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); setCtx(null); s.remove(); resolve(r); };
 
     // --------------------------------------------------------------- slots shared by Operator and Stash
     const qty = (st: Stack) => { const d = item(st.id); return d.cat === 'cash' ? money(st.n) : d.uses && d.uses > 1 ? `${st.n}/${d.uses}` : st.n > 1 ? String(st.n) : ''; };
     const slot = (loc: string, st: Stack | null | undefined) => st
-      ? `<div class="iv-slot" data-loc="${loc}" title="${item(st.id).name} · ${money(value(st))}${st.ins ? ' · insured' : ''}">${icon(st)}<i>${qty(st)}</i>${st.ins ? '<b class="ins">I</b>' : ''}</div>`
+      ? `<div class="iv-slot${search && !item(st.id).name.toLowerCase().includes(search) ? ' dim' : ''}" data-loc="${loc}" ${tip(st)}>${icon(st)}<i>${qty(st)}</i>${marks(st)}${st.ins ? '<b class="ins">I</b>' : ''}</div>`
       : `<div class="iv-slot empty" data-loc="${loc}"></div>`;
-    const eqRow = (e: Equip, label: string) => { const st = p.kit.equip[e]; return `<div class="iv-eq" data-loc="equip:${e}"><div class="iv-eqic">${st ? icon(st, 48) : ''}</div>
+    const eqRow = (e: Equip, label: string) => { const st = p.kit.equip[e]; return `<div class="iv-eq" data-loc="equip:${e}" ${st ? tip(st) : ''}><div class="iv-eqic">${st ? icon(st, 48) : ''}</div>
       <div class="iv-eqtx"><span>${label}</span><b>${st ? item(st.id).name : '—'}</b><small>${st ? (item(st.id).armor?.cls ? `Class ${item(st.id).armor!.cls}` : item(st.id).slots ? `${item(st.id).slots} slots` : '') + (st.ins ? ' · insured' : '') : ''}</small></div></div>`; };
     const boxes = () => `<div class="iv-row"><h4>TACTICAL RIG</h4></div>${p.kit.rig.length ? `<div class="iv-grid">${p.kit.rig.map((x, i) => slot(`rig:${i}`, x)).join('')}</div>` : '<div class="iv-empty">No rig</div>'}
       <div class="iv-row"><h4>POCKETS</h4></div><div class="iv-grid">${p.kit.pockets.map((x, i) => slot(`pockets:${i}`, x)).join('')}</div>
       <div class="iv-row"><h4>BACKPACK</h4></div>${p.kit.pack.length ? `<div class="iv-grid">${p.kit.pack.map((x, i) => slot(`pack:${i}`, x)).join('')}</div>` : '<div class="iv-empty">No backpack</div>'}
       <div class="iv-row"><h4>SECURE POUCH</h4><small>Kept if you die (not on ALL IN)</small></div><div class="iv-grid">${p.kit.secure.map((x, i) => slot(`secure:${i}`, x)).join('')}</div>`;
     const stashGrid = () => `<div class="iv-row"><h4>STASH</h4><small>${p.stash.filter(Boolean).length} / ${p.stash.length} · Workbench adds shelving</small></div>
+      <div class="hub-tools"><input class="hub-search" placeholder="Search the stash" value="${search.replace(/"/g, '')}"><a data-act="sort">SORT &amp; MERGE</a><a data-act="loot2stash">FOUND LOOT → STASH</a><a data-act="selljunk">SELL ALL JUNK</a><a data-act="insall">INSURE ALL</a><a data-act="repeat">REPEAT LAST LOADOUT</a></div>
       <div class="iv-grid stash">${p.stash.map((x, i) => slot(`stash:${i}`, x)).join('')}</div>`;
     const kitLine = () => { const kg = weight(p.kit); return `<div class="hub-kitline"><span>WEIGHT <b style="color:${burden(p.kit) > 0 ? '#E8772E' : ''}">${kg} / ${CARRY} kg</b></span><span>KIT VALUE <b>${money(kitValue(p.kit))}</b></span></div>`; };
 
@@ -84,7 +86,7 @@ export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Pro
         <div class="hub-col hub-prev"><canvas width="420" height="420"></canvas><small>Drag gear from the stash onto a slot to wear it. What you wear shows in the raid.</small></div>
         <div class="hub-col" style="flex:1">${stashGrid()}</div></div>`,
       stash: () => `<div class="hub-cols"><div class="hub-col" style="width:560px">${boxes()}${kitLine()}</div><div class="hub-col" style="flex:1">${stashGrid()}
-        <div class="iv-keys"><span><b>Drag</b> to move</span><span><b>Shift-click</b> quick move</span><span>Sell at Traders</span></div></div></div>`,
+        <div class="iv-keys"><span><b>Drag</b> to move</span><span><b>Shift/Ctrl-click</b> quick move</span><span><b>Right-click</b> more</span><span>Sell at Traders</span></div></div></div>`,
       gunsmith: () => gunsmith(),
       traders: () => traders(),
       insurance: () => insurance(),
@@ -169,15 +171,38 @@ export function hub(root: HTMLElement, p: Profile, start: Tab = 'operator'): Pro
       const locEl = tEl.closest('[data-loc]') as HTMLElement | null;
       if (locEl && !locEl.classList.contains('empty')) {
         const loc = locEl.dataset.loc!;
-        if (e.shiftKey) { const L = stashLoot(p), m = quickMove(p.kit, L, toLoc(loc)); if (m) say(m); changed(); return; }
+        if (e.button === 2) return;
+        if (e.shiftKey || e.ctrlKey) { const L = stashLoot(p), m = quickMove(p.kit, L, toLoc(loc)); if (m) say(m); changed(); return; }
         const ic = locEl.querySelector('.iv-eqic') ?? locEl;
         drag = { from: loc, ghost: el('div', 'hm-ghost iv-ghost', ic.innerHTML) }; document.body.append(drag.ghost); mv(e); e.preventDefault(); return;
       }
       const a = tEl.closest('[data-act]') as HTMLElement | null; if (!a) return;
       act(a.dataset.act!, a.dataset);
     });
+    // 0.6.5: search box, right-click menu
+    inner.addEventListener('input', (e) => { const t = e.target as HTMLInputElement; if (!t.classList.contains('hub-search')) return; search = t.value.trim().toLowerCase(); inner.querySelectorAll('.iv-grid.stash .iv-slot').forEach((x) => { const id = (x as HTMLElement).dataset.tip; x.classList.toggle('dim', !!search && !!id && !item(id).name.toLowerCase().includes(search)); }); });
+    const best = (st: Stack) => (['doyle', 'mae', 'ruiz', 'okafor'] as Trader[]).sort((a, b) => p.rep[b] - p.rep[a])[0];
+    setCtx((loc) => {
+      const L = stashLoot(p), from = toLoc(loc), [w, i] = loc.split(':'), st = w === 'stash' ? p.stash[+i] : w === 'equip' ? p.kit.equip[i as Equip] : (p.kit[w as 'rig'] ?? [])[+i];
+      if (!st) return [];
+      const d = item(st.id), out: [string, () => void][] = [];
+      const slot = (Object.keys(EQUIP_CAT) as Equip[]).find((e) => EQUIP_CAT[e] === d.cat && (e !== 'pistol' || isSidearm(d.gun)) && (e !== 'primary' || !isSidearm(d.gun)));
+      if (slot && w !== 'equip') out.push([`Equip (${slot})`, () => { const m = invMove(p.kit, L, from, `equip:${slot}`); if (m) say(m); changed(); }]);
+      out.push([w === 'stash' ? 'Move to kit' : 'Move to stash', () => { const m = quickMove(p.kit, L, from); if (m) say(m); changed(); }]);
+      if (w === 'stash') out.push([`Sell · ${money(sellPrice(st, p.raids))}`, () => { const got = sell(p, +i, best(st)); say(`Sold for ${money(got)}`); changed(); }]);
+      out.push(['Discard', () => { if (w === 'stash') p.stash[+i] = null; else if (w === 'equip') delete p.kit.equip[i as Equip]; else (p.kit[w as 'rig'])[+i] = null; say(`${d.name} discarded`); changed(); }]);
+      return out;
+    });
     function act(k: string, d: DOMStringMap) {
       sfxClick();
+      if (k === 'sort') { sortStash(p); say('Stash sorted'); return changed(); }
+      if (k === 'loot2stash') { let n = 0; for (const b of ['pack', 'pockets', 'rig'] as const) p.kit[b].forEach((x, j) => { if (x?.found && !stashAdd(p, x)) { p.kit[b][j] = null; n++; } }); say(n ? `${n} found item${n > 1 ? 's' : ''} moved to the stash` : 'No found loot in your kit (or the stash is full)'); return changed(); }
+      if (k === 'selljunk') { let got = 0, n = 0; p.stash.forEach((x, j) => { if (x && item(x.id).cat === 'valuable') { got += sell(p, j, best(x)); n++; } }); say(n ? `Sold ${n} item${n > 1 ? 's' : ''} for ${money(got)}` : 'No junk to sell'); return changed(); }
+      if (k === 'insall') {
+        let c = 0, n = 0; for (const x of [...Object.values(p.kit.equip), ...stacks(p.kit)].filter(Boolean) as Stack[]) { if (x.ins || value(x) < 200 || item(x.id).cat === 'cash') continue; const k2 = insureCost(x, 'premium'); if (p.bank < k2) break; p.bank -= k2; c += k2; x.ins = 'premium'; n++; }
+        say(n ? `Insured ${n} item${n > 1 ? 's' : ''} for ${money(c)}` : 'Nothing left to insure (or not enough money)'); return changed();
+      }
+      if (k === 'repeat') { say(repeatLoadout(p, (id) => buyPrice(item(id), p.raids))); return changed(); }
       if (k === 'deploy') return done('deploy');
       if (k === 'menu') return done('menu');
       if (k === 'trader') { trader = d.t as Trader; return render(); }
@@ -267,7 +292,7 @@ export function raidSelect(root: HTMLElement, p: Profile): Promise<DeployChoice 
 // ---------------------------------------------------------------------------------------------- summary
 export function raidSummary(root: HTMLElement, r: RaidResult, st: Settlement, risk: Risk, p: Profile): Promise<void> {
   return new Promise((res) => {
-    const head = { extracted: ['EXTRACTED', 'var(--ok)'], kia: ['KILLED IN ACTION', 'var(--dng)'], mia: ['MISSING IN ACTION', 'var(--dng)'], quit: ['LEFT THE RAID', 'var(--mut)'] }[r.outcome];
+    const head = { extracted: ['EXTRACTED', 'var(--ok)'], kia: ['KILLED IN ACTION', 'var(--dng)'], mia: ['MISSING IN ACTION', 'var(--dng)'], quit: ['LEFT THE RAID', 'var(--mut)'], saved: ['SAVED', 'var(--mut)'] }[r.outcome];
     const m = Math.floor(r.time / 60), sec = String(Math.floor(r.time % 60)).padStart(2, '0');
     const lostRows = st.lost.slice(0, 12).map((x) => `<div class="sm-i">${icon(x, 36)}<span>${item(x.id).name}</span></div>`).join('');
     const tasks = TASKS.filter((t) => p.tasks[t.id]?.state === 'active' && (t.kind !== 'fetch')).map((t) => `<div class="rs-k"><span>${t.title.toUpperCase()}</span><b>${p.tasks[t.id].progress} / ${t.n}</b></div>`).join('');

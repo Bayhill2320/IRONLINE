@@ -1,3 +1,4 @@
+import { marks, tip } from './itemtip';
 import { lookOf } from '../data/weapons';
 import { WEARBOX } from '../data/wearbox';
 // INVENTORY tab of the in-raid screen (approved Inventory & loot design): YOU | rig + pockets + backpack + secure | the body or container.
@@ -39,12 +40,12 @@ function qty(s: Stack) {
   return s.n > 1 ? String(s.n) : '';
 }
 const slot = (loc: string, s: Stack | null | undefined, extra = '') =>
-  s ? `<div class="iv-slot ${extra}" data-loc="${loc}" title="${item(s.id).name} · $${value(s).toLocaleString()}">${icon(s)}<i>${qty(s)}</i>${s.found ? '<b class="f"></b>' : ''}</div>`
+  s ? `<div class="iv-slot ${extra}" data-loc="${loc}" ${tip(s)}>${icon(s)}<i>${qty(s)}</i>${marks(s)}</div>`
     : `<div class="iv-slot empty ${extra}" data-loc="${loc}"></div>`;
 const EQ: [Equip, string][] = [['primary', 'PRIMARY'], ['pistol', 'SIDEARM'], ['melee', 'MELEE'], ['helmet', 'HEADWEAR'], ['armor', 'ARMOR'], ['rig', 'TACTICAL RIG'], ['pack', 'BACKPACK']];
 
 export function inventoryHtml(k: Kit, L: Loot | null, searching: number | null): string {
-  const eqRow = (e: Equip, label: string, s: Stack | undefined, pre = 'equip') => `<div class="iv-eq" data-loc="${pre}:${e}">
+  const eqRow = (e: Equip, label: string, s: Stack | undefined, pre = 'equip') => `<div class="iv-eq" data-loc="${pre}:${e}" ${s ? tip(s) : ''}>
     <div class="iv-eqic">${s ? icon(s, 48) : ''}</div><div class="iv-eqtx"><span>${label}</span><b>${s ? item(s.id).name : '—'}</b>
     <small>${s ? eqNote(s) : ''}</small></div></div>`;
   const grid = (box: Box, n?: number) => `<div class="iv-grid">${k[box].slice(0, n ?? k[box].length).map((s, i) => slot(`${box}:${i}`, s)).join('')}</div>`;
@@ -56,7 +57,7 @@ export function inventoryHtml(k: Kit, L: Loot | null, searching: number | null):
       ${L.equip ? EQ.map(([e, l]) => (L.equip![e] ? eqRow(e, l, L.equip![e], 'lootEquip') : '')).join('') : ''}
       <div class="iv-sub">${L.kind === 'body' ? 'POCKETS & PACK' : L.kind === 'ground' ? 'ON THE GROUND' : 'INSIDE'}</div>
       <div class="iv-grid">${L.items.map((s, i) => slot(`loot:${i}`, s)).join('')}${L.kind === 'ground' ? slot(`loot:${L.items.length}`, null) : ''}</div>
-      <div class="iv-keys"><span><b>Drag</b> to move</span><span><b>Shift-click</b> quick move</span><span><b>F</b> take all</span></div>`;
+      <div class="iv-keys"><span><b>Drag</b> to move</span><span><b>Shift/Ctrl-click</b> quick move</span><span><b>Right-click</b> more</span><span><b>F</b> take all</span></div>`;
   }
   return `<div class="iv">
     <div class="iv-you"><h3>YOU</h3>${EQ.map(([e, l]) => eqRow(e, l, k.equip[e])).join('')}</div>

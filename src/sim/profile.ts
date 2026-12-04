@@ -22,6 +22,9 @@ export interface Profile {
   insured: { s: Stack; back: number; lossChance: number }[];
   raids: number; stats: { raids: number; extracts: number; deaths: number; kills: number };
   mail: string[];
+  lastKit?: [string, number][];   // 0.6.5: ammo and meds you deployed with (Repeat last loadout)
+  tips?: boolean;   // first-raid tips already shown
+  resume?: { at: { x: number; y: number; left: number; body: import('./medical').Body }; risk: Risk; light: 'day' | 'dusk' | 'night'; weather: 'overcast' | 'clear' | 'rain' | 'fog'; start: Kit };   // save & quit mid-raid
   test?: boolean;   // test mode: everything unlocked; your real profile waits in a backup
 }
 
@@ -170,4 +173,58 @@ export function turnIn(p: Profile, id: string): string | null {
   if (t.reward.item) stashAdd(p, mk(t.reward.item[0], t.reward.item[1]));
   for (const n of TASKS) if (n.needs === id && !p.tasks[n.id]) p.tasks[n.id] = { state: 'active', progress: 0 };
   return null;
+}
+
+// --------------------------------------------------------------------- 0.6.5 Hub conveniences
+const CONSUMABLE = (id: string) => ['ammo', 'med', 'nade'].includes(item(id).cat);
+/** Note the ammo, meds and grenades you're taking in (for "Repeat last loadout"). */
+export function rememberLoadout(p: Profile) {
+  const c: Record<string, number> = {}; for (const s of stacks(p.kit)) if (CONSUMABLE(s.id)) c[s.id] = (c[s.id] ?? 0) + s.n;
+  p.lastKit = Object.entries(c);
+}
+/** Top your kit back up to last raid's ammo, meds and grenades: from the stash first, then bought. Returns a summary. */
+export function repeatLoadout(p: Profile, price: (id: string) => number): string {
+  if (!p.lastKit?.length) return 'No loadout to repeat yet';
+  let spent = 0, moved = 0; const short: string[] = [];
+  for (const [id, want] of p.lastKit) {
+    let need = want - stacks(p.kit).filter((s) => s.id === id).reduce((t, s) => t + s.n, 0);
+    for (let i = 0; i < p.stash.length && need > 0; i++) {
+      const s = p.stash[i]; if (!s || s.id !== id) continue;
+      const n = Math.min(need, s.n), left = add(p.kit, mk(id, n, { found: s.found })); const put = n - (left?.n ?? 0);
+      s.n -= put; need -= put; moved += put; if (s.n <= 0) p.stash[i] = null; if (left) break;
+    }
+    while (need > 0) {
+      const each = price(id), n = Math.min(need, item(id).stack ?? 1);
+      if (each <= 0 || p.bank < each * n) { short.push(item(id).name); break; }
+      const left = add(p.kit, mk(id, n)); const put = n - (left?.n ?? 0); if (!put) { short.push(item(id).name); break; }
+      p.bank -= each * put; spent += each * put; need -= put;
+    }
+  }
+  return `Loadout restored${moved ? ` · ${moved} from the stash` : ''}${spent ? ` · bought for $${spent.toLocaleString()}` : ''}${short.length ? ` · couldn't get ${short.join(', ')}` : ''}`;
+}
+/** Mags fill themselves: before a raid, loose ammo for the guns you carry moves from the stash into your rig and pockets. */
+export function fillMagsFromStash(p: Profile, ammoFor: (gun: string) => [string, number] | null): number {
+  let moved = 0;
+  for (const slot of ['primary', 'pistol'] as const) {
+    const g = p.kit.equip[slot]; if (!g) continue; const a = ammoFor(item(g.id).gun!); if (!a) continue;
+    const [id, want] = a; let need = want - stacks(p.kit, ['rig', 'pockets']).filter((s) => s.id === id).reduce((t, s) => t + s.n, 0);
+    for (let i = 0; i < p.stash.length && need > 0; i++) {
+      const s = p.stash[i]; if (!s || s.id !== id) continue;
+      const n = Math.min(need, s.n), left = add(p.kit, mk(id, n, { found: s.found }), ['rig', 'pockets']); const put = n - (left?.n ?? 0);
+      s.n -= put; need -= put; moved += put; if (s.n <= 0) p.stash[i] = null; if (left) break;
+    }
+  }
+  return moved;
+}
+/** Merge partial stacks and sort the stash: guns, gear, ammo, meds, then the rest; most valuable first. */
+export function sortStash(p: Profile) {
+  const ORDER = ['weapon', 'melee', 'attachment', 'helmet', 'armor', 'rig', 'pack', 'gear', 'ammo', 'med', 'nade', 'valuable', 'task', 'cash'];
+  const all = p.stash.filter((s): s is Stack => !!s), merged: Stack[] = [];
+  for (const s of all) {
+    const max = item(s.id).stack ?? 1, into = max > 1 && !s.mods ? merged.find((m) => m.id === s.id && m.n < max && !!m.found === !!s.found) : undefined;
+    if (into) { const mv = Math.min(max - into.n, s.n); into.n += mv; s.n -= mv; }
+    if (s.n > 0) merged.push(s);
+  }
+  merged.sort((a, b) => ORDER.indexOf(item(a.id).cat) - ORDER.indexOf(item(b.id).cat) || value(b) - value(a));
+  p.stash = [...merged, ...Array(Math.max(0, p.stash.length - merged.length)).fill(null)];
 }

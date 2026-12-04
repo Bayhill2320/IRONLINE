@@ -5,7 +5,7 @@ import { Hud, ZoneState } from '../ui/hud';
 import { BloodVignette, Crosshair, Debug } from '../ui/overlays';
 import { EXPLORE_TRACKS, playMusic, sfxBoom, sfxClick, sfxClunk, sfxDoor, sfxFlash, sfxFlesh, sfxGlass, sfxGun, sfxHeartbeat, sfxHiss, sfxImpact, sfxMed, sfxPin,
   sfxReload, sfxStep, sfxToss, stopMusic, sfxRustle, sfxFlush, sfxBark, sfxHonk } from '../audio';
-import { MapScreen } from '../ui/map';
+import { MapScreen, pinnedExtract } from '../ui/map';
 import { CARCASS, preloadAnimals, Wildlife } from './wildlife';
 import { bound, onSettings, settings } from '../settings';
 import { Post } from './post';
@@ -31,7 +31,7 @@ import { withMods } from '../data/weapons';
 import { Collider, COVER, Extract, FloorData, Ground, PLANT, Plant, SLOW, SolidGrid, Stair, Streamer, SURFACE, WorldData } from './world';
 import { ALL, add as kitAdd, burden, clone, count as kitCount, Kit, mk, QUICK, Stack, stacks as kitStacks, specialEquipped, take as kitTake } from '../sim/inventory';
 import { coalitionKit, LootKind, rollLoot } from '../sim/economy';
-import { Loot, move as invMove, quickMove, takeAll, toLoot } from '../sim/transfer';
+import { fits, Loot, move as invMove, quickMove, takeAll, toLoot } from '../sim/transfer';
 import type { Risk } from '../sim/profile';
 
 const PPM = 96, D2R = Math.PI / 180;
@@ -45,7 +45,8 @@ const PLATE: Record<number, number> = { 0: 0, 2: 0.35, 3: 0.55, 4: 0.72, 5: 0.85
 const UNARMED = Gun.fromRounds({ ...WEAPONS.p19, name: 'UNARMED' }, 0).gun;
 
 type Level = WorldData;
-export interface RaidResult { outcome: 'extracted' | 'kia' | 'mia' | 'quit'; place: string; time: number; shots: number; hits: number; kills: number; killedBy?: string; kit: Kit; extract?: string; fatal?: string; }
+export interface Resume { x: number; y: number; left: number; body: Body }
+export interface RaidResult { resume?: Resume; outcome: 'extracted' | 'kia' | 'mia' | 'quit' | 'saved'; place: string; time: number; shots: number; hits: number; kills: number; killedBy?: string; kit: Kit; extract?: string; fatal?: string; }
 interface Door { id: string; hx: number; hy: number; len: number; closed: number; open: number; ang: number; target: number; lv: number; locked?: boolean; kicks?: number }
 /** A round in flight (0.6.5): it travels at the gun's muzzle velocity and drops, so long shots need leading and holdover. */
 interface Round { x: number; y: number; a: number; v: number; dist: number; e: number; d: WeaponDef; g: Gun; h0: number; bounced: number }
@@ -89,7 +90,9 @@ export class RaidScene extends Phaser.Scene {
 
   constructor() { super('raid'); }
 
-  init(data: { hudParent: HTMLElement; onEnd: (r: RaidResult) => void; kit: Kit; risk: Risk; light?: Light; weather?: Weather }) {
+  private resumeD: Resume | null = null; private tipsOn = false; private tipI = 0; private lastHitFrom: [number, number, number] | null = null; private sprintOn = false; private quiet = false;
+  init(data: { hudParent: HTMLElement; onEnd: (r: RaidResult) => void; kit: Kit; risk: Risk; light?: Light; weather?: Weather; resume?: Resume; tips?: boolean }) {
+    this.resumeD = data.resume ?? null; this.tipsOn = !!data.tips; this.tipI = 0;
     this.onEnd = data.onEnd; this.kit = clone(data.kit); this.risk = data.risk;
     this.hudParent = data.hudParent;
     this.blood = new BloodVignette(data.hudParent);       // under the HUD
@@ -102,6 +105,18 @@ export class RaidScene extends Phaser.Scene {
         quick: (a) => { const m = quickMove(this.kit, this.looting, a); if (m) this.say(m); this.kitChanged(); },
         takeAll: () => { if (this.looting) { takeAll(this.kit, this.looting); this.kitChanged(); } },
         drop: (a) => { const g = this.groundPile(); invMove(this.kit, g, a, `loot:${g.items.length}`); this.looting = g; this.kitChanged(); },
+        menu: (loc) => {
+          const [w, i] = loc.split(':'), L = this.looting, st = w === 'equip' ? this.kit.equip[i as keyof Kit['equip']] : w === 'loot' ? L?.items[+i] : w === 'lootEquip' ? L?.equip?.[i as keyof Kit['equip']] : (this.kit[w as 'rig'] ?? [])[+i];
+          if (!st) return [];
+          const d = item(st.id), out: [string, () => void][] = [], inKit = w !== 'loot' && w !== 'lootEquip';
+          if (d.med && inKit) out.push(['Use', () => { if (d.med === 'bandage' || d.med === 'painkillers') { this.hm.toggle(false); this.useMed(d.med); } else this.hm.show('health'); }]);
+          if (d.nv) out.push([this.nv === 'off' ? 'Night vision down (N)' : 'Night vision up (N)', () => { this.nv = this.nv === 'off' ? d.nv! : 'off'; }]);
+          const slot = (['primary', 'pistol', 'melee', 'helmet', 'armor', 'rig', 'pack'] as const).find((e) => fits(`equip:${e}`, st));
+          if (slot && w !== 'equip' && w !== 'lootEquip') out.push([`Equip (${slot})`, () => { const m = invMove(this.kit, L ?? this.groundPile(), loc, `equip:${slot}`); if (m) this.say(m); this.kitChanged(); }]);
+          out.push([inKit ? (L ? 'Move to ' + L.name.toLowerCase() : 'Drop') : 'Take', () => { if (inKit && !L) { const g = this.groundPile(); invMove(this.kit, g, loc, `loot:${g.items.length}`); this.looting = g; } else { const m = quickMove(this.kit, L, loc); if (m) this.say(m); } this.kitChanged(); }]);
+          if (inKit) out.push(['Discard', () => { if (w === 'equip') delete this.kit.equip[i as keyof Kit['equip']]; else (this.kit[w as 'rig'])[+i] = null; this.say(`${d.name} discarded`); this.kitChanged(); }]);
+          return out;
+        },
       });
     this.flashed = document.createElement('div'); this.flashed.className = 'flashed overlay'; data.hudParent.prepend(this.flashed);
     this.loading = document.createElement('div'); this.loading.className = 'screen'; this.loading.style.background = '#050607';
@@ -154,6 +169,9 @@ export class RaidScene extends Phaser.Scene {
       this.wild = this.makeWildlife();
       this.spawnFactions();
       this.started = true; this.loading.remove();
+      const KIND: Record<string, string> = { foot: 'ON FOOT', heli: 'HELICOPTER', vehicle: 'VEHICLE', paid: 'PAID', rep: 'MILITIA' };
+      const RULE: Record<string, string> = { open: 'Open', holdout: 'Call it, then hold 2:00', fuel: 'Needs a fuel can', toll: 'Toll in cash', closed: 'Needs militia reputation' };
+      this.hud.extracts(this.L.extracts.map((e) => [e.name, KIND[e.kind] ?? e.kind.toUpperCase(), e.rule === 'toll' ? `Toll · $${e.cost ?? 500}` : RULE[e.rule] ?? e.rule]));
     };
     this.decals = this.add.graphics().setDepth(4);
     this.drawStatic();
@@ -170,6 +188,7 @@ export class RaidScene extends Phaser.Scene {
       if (this.light === 'night' && !/PATROL|ROAD/.test(sq.id)) { squad.sentry = true; squad.post = sq.post; }
     }
     [this.x, this.y] = L.spawns[Math.floor(Math.random() * L.spawns.length)];
+    if (this.resumeD) { this.x = this.resumeD.x; this.y = this.resumeD.y; this.left = this.resumeD.left; this.body = this.resumeD.body; }   // save & quit: carry on where you left off
     this.facing = this.aim = Math.atan2(L.h / 2 - this.y, L.w / 2 - this.x);
     composeSheets(this, 'pl', layersFor('op', this.kit.equip, this.gunId()));
     this.rig = new Rig(this, 'pl_legs', 'pl_up', 'pl_prone', 11);
@@ -186,12 +205,15 @@ export class RaidScene extends Phaser.Scene {
 
     const kb = this.input.keyboard!;
     // each action keeps its default key's name in code; Settings → Controls decides which real key it is
-    const names = 'W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,G,B,M,ONE,TWO,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,BACKTICK,TAB,V,N,K,SPACE'.split(',');
+    const names = 'W,A,S,D,SHIFT,C,Z,Q,E,R,H,X,T,F,L,G,B,M,ONE,TWO,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,BACKTICK,TAB,V,N,K,SPACE,ALT'.split(',');
     this.keys = kb.addKeys(Object.fromEntries(names.map((n) => [n, bound(n)]))) as Record<string, Phaser.Input.Keyboard.Key>;
     this.keys.H.on('down', () => this.hud.toggle());
     this.keys.M.on('down', () => { if (!this.over && !this.paused && this.started) { this.map.toggle(); sfxClick(); } });
     this.keys.X.on('down', () => { if (this.gun.cycleMode()) { sfxReload('mode'); this.hudDirty = true; } else this.say(`${this.gun.def.name}: ${this.gun.def.modes[0].toLowerCase()} only`); });
-    this.keys.C.on('down', () => this.setStance(this.stance === 'crouch' ? 'stand' : 'crouch'));
+    this.keys.C.on('down', () => this.setStance(settings.crouchHold ? 'crouch' : this.stance === 'crouch' ? 'stand' : 'crouch'));
+    this.keys.C.on('up', () => { if (settings.crouchHold && this.stance === 'crouch') this.setStance('stand'); });
+    this.keys.SHIFT.on('down', () => { if (settings.sprintToggle) this.sprintOn = !this.sprintOn; });
+    kb.addCapture('ALT');
     this.keys.Z.on('down', () => this.setStance(this.stance === 'prone' ? 'crouch' : 'prone'));
     this.keys.R.on('down', () => { if (this.swapT <= 0 && !this.using && this.gun.reload()) { sfxReload(this.gun.def.perShell ? 'shell' : 'mag'); this.reloadTotal = this.gun.reloadLeft || 1; this.magDropped = !!this.gun.def.perShell; this.hudDirty = true; } });
     this.keys.T.on('down', () => { this.say(`${this.gun.def.name}: ${this.gun.check()}`); });
@@ -460,6 +482,26 @@ export class RaidScene extends Phaser.Scene {
   }
   /** The footstep sound under you. */
   private surfaceAt(): string { const m = this.lv === 0 ? this.ground.mat(this.x, this.y) : 'f_wood'; return SURFACE[m] ?? (m.startsWith('f_') ? 'wood' : 'grass'); }
+  /** 0.6.5: noise and visibility meters, the pinned extract on the compass, first-raid tips. */
+  private qolHud(speed: number, running: boolean) {
+    const surf = this.surfaceAt(), loudSurf = surf === 'water' ? 1.4 : surf === 'gravel' ? 1.2 : 1;
+    let noise = running ? 1 : speed < 0.2 ? 0 : this.stance === 'prone' ? 0.1 : this.quiet ? 0.15 : this.stance === 'crouch' ? 0.25 : 0.45;
+    noise = Math.min(1, noise * loudSurf * (1 + this.bur * 0.4) + (this.inPlant && PLANT[this.inPlant.k].tall && speed > 0.2 ? 0.15 : 0));
+    if (this.elapsed - this.lastShot < 0.6) noise = this.gun.def.suppressed ? Math.max(noise, 0.5) : 1;
+    const lit = this.light === 'day' ? 1 : this.light === 'dusk' ? 0.6 : 0.3;
+    let seen = lit * (this.stance === 'prone' ? 0.35 : this.stance === 'crouch' ? 0.65 : 1) * (this.inPlant && PLANT[this.inPlant.k].tall ? 0.5 : 1) + (speed > 0.3 ? 0.15 : 0);
+    if (this.torch && this.cond.torch > 0) seen = Math.max(seen, this.light === 'day' ? seen : 0.95);
+    if (this.gun.def.laser && this.laserOn && this.light !== 'day') seen += 0.2;
+    this.hud.sense(noise, Math.min(1, seen));
+    const nm = pinnedExtract(), ex = nm ? this.L.extracts.find((e) => e.name === nm) : undefined;
+    if (ex) { const cx = (ex.r[0] + ex.r[2]) / 2, cy = (ex.r[1] + ex.r[3]) / 2; const rel = wrapAngle(Math.atan2(cy - this.y, cx - this.x) - this.facing) / D2R; this.hud.pin(rel, ex.name.toUpperCase(), Math.hypot(cx - this.x, cy - this.y)); } else this.hud.pin(null);
+    if (this.tipsOn) {
+      const TIPS = ['First raid: WASD moves, the mouse aims. Right-click to aim down sights, click to fire.', 'Your extracts are listed top left. Press M for the map; click an extract there to pin it to your compass.',
+        'Crouch (C) or hold Alt to move quietly. The NOISE and SEEN bars under your stance show how exposed you are.', 'F opens doors and loot. Tab is your inventory: hover an item for details, right-click for more.',
+        'Hurt? Tab → Health. Bleeding needs a bandage (4); a heavy bleed needs a tourniquet.', 'Space climbs low walls and fences. V is melee: it also kicks in locked doors.', ''];
+      const i = Math.floor(this.elapsed / 8); if (i !== this.tipI) { this.tipI = i; this.hud.tip(TIPS[Math.min(i, TIPS.length - 1)] ?? ''); if (i >= TIPS.length - 1) this.tipsOn = false; }
+    }
+  }
   private closeLoot() { this.looting = null; this.searchT = -1; }
   /** The pile at your feet (made on demand when you drop something). */
   private groundPile() {
@@ -556,9 +598,10 @@ export class RaidScene extends Phaser.Scene {
     const ui = document.getElementById('ui')!;
     if (this.paused) {
       const p = document.createElement('div'); p.className = 'pause screen'; p.id = 'pause'; p.style.background = 'rgba(5,6,7,.6)';
-      p.innerHTML = '<nav><button type="button" data-a="resume">RESUME</button><button type="button" data-a="settings">SETTINGS</button><button type="button" data-a="quit">LEAVE RAID</button></nav>';
+      p.innerHTML = '<nav><button type="button" data-a="resume">RESUME</button><button type="button" data-a="settings">SETTINGS</button><button type="button" data-a="save">SAVE &amp; QUIT</button><button type="button" data-a="quit">LEAVE RAID</button></nav><p class="pause-note">Save &amp; quit keeps your kit, health and place; Deploy picks up where you left off.</p>';
       p.addEventListener('click', (e) => {
         const a = (e.target as HTMLElement).dataset.a; if (a === 'resume') this.togglePause(); if (a === 'quit') { this.togglePause(); this.end('quit'); }
+        if (a === 'save') { this.togglePause(); if (this.lv !== 0) { this.say('Go back outside to save'); return; } this.end('saved'); }
         if (a === 'settings') { this.input.keyboard!.enabled = false; void openSettings().then(() => { this.input.keyboard!.enabled = true; this.input.keyboard!.resetKeys(); (p.querySelector('button') as HTMLButtonElement).focus(); }); }
       });
       ui.append(p); (p.querySelector('button') as HTMLButtonElement).focus();
@@ -842,6 +885,7 @@ export class RaidScene extends Phaser.Scene {
 
   // ------------------------------------------------------------------ damage to you
   private takeHit(dmg: number, by: string, blast = false) {
+    if (this.lastHitFrom && this.elapsed - this.lastHitFrom[2] < 0.1 && !blast) this.hud.hitFrom(Math.atan2(this.lastHitFrom[1] - this.y, this.lastHitFrom[0] - this.x));
     const zone = hitZone(this.rand());
     if (this.extracting) { this.extracting = false; this.extractT = 0; this.say('Extraction interrupted'); }
     this.hitFlash = Math.min(0.8, this.hitFlash + (settings.reduceFlash ? 0.25 : 0.55)); this.cameras.main.shake(140, 0.006 * settings.shake);
@@ -880,7 +924,8 @@ export class RaidScene extends Phaser.Scene {
     this.guns = [null, null];
     const zone = this.zoneAt(this.x, this.y);
     this.onEnd({ outcome, place: zone?.name || 'Willamette Valley',
-      time: RAID_SECONDS - Math.max(0, this.left), shots: this.shots, hits: this.hitsDone, kills: this.kills, killedBy, kit: this.kit, extract: outcome === 'extracted' ? this.lastExtract : undefined });
+      time: RAID_SECONDS - Math.max(0, this.left), shots: this.shots, hits: this.hitsDone, kills: this.kills, killedBy, kit: this.kit, extract: outcome === 'extracted' ? this.lastExtract : undefined,
+      resume: outcome === 'saved' ? { x: this.x, y: this.y, left: this.left, body: this.body } : undefined });
   }
 
   // ------------------------------------------------------------------ the frame
@@ -902,8 +947,10 @@ export class RaidScene extends Phaser.Scene {
     if (menu && this.hm.holding) { ix = 0; iy = 0; }
     const il = Math.hypot(ix, iy); if (il) { ix /= il; iy /= il; }
     const legs = legsHurt(b), pain = felt(b);
-    if (k.SHIFT.isDown && il > 0 && this.stance === 'crouch') this.setStance('stand');   // sprinting stands you up
-    const running = k.SHIFT.isDown && il > 0 && this.stance === 'stand' && this.stam > 0.05 && !legs && !adsWanted && !this.using && !menu;
+    const sprintKey = settings.sprintToggle ? this.sprintOn : k.SHIFT.isDown; if (!il) this.sprintOn = false;
+    this.quiet = k.ALT.isDown && !sprintKey && il > 0;
+    if (sprintKey && il > 0 && this.stance === 'crouch') this.setStance('stand');   // sprinting stands you up
+    const running = sprintKey && il > 0 && this.stance === 'stand' && this.stam > 0.05 && !legs && !adsWanted && !this.using && !menu;
     if (k.SHIFT.isDown && il > 0 && legs && this.noteT <= 0) this.say('Leg injured · can\'t run');
     if (running) this.lastRun = this.elapsed;
     this.ads += ((adsWanted && !running && this.swapT <= 0 && !this.clamb ? 1 : 0) - this.ads) * Math.min(1, (dt / this.gun.def.adsTime) * 2.2);
@@ -912,7 +959,7 @@ export class RaidScene extends Phaser.Scene {
     this.lean += ((running ? 0 : leanWant) - this.lean) * Math.min(1, dt * 8);
 
     // --- movement with weight: speed up and slow down over time, never instant
-    const base = this.stance === 'prone' ? 0.45 : this.stance === 'crouch' ? 0.9 : running ? 4.3 : 1.55;
+    const base = this.stance === 'prone' ? 0.45 : this.stance === 'crouch' ? 0.9 : running ? 4.3 : this.quiet ? 0.85 : 1.55;
     const gm = this.lv === 0 ? this.ground.mat(this.x, this.y) : 'f_wood';
     const pl = this.lv === 0 ? this.stream.plantAt(this.x, this.y) : null;
     const maxV = base * (this.lv === 0 ? SLOW[gm] ?? 1 : 1) * (pl ? PLANT[pl.k].slow : 1) * this.gun.def.speed * (1 - 0.45 * this.ads) * (legs ? 0.8 : 1) * (1 - 0.12 * pain) * (this.stanceT > 0 ? 0.3 : 1) * (this.using || menu ? 0.5 : 1) * (1 - 0.3 * Math.min(1, this.bur));
@@ -932,11 +979,11 @@ export class RaidScene extends Phaser.Scene {
     const surf = this.surfaceAt();
     if (this.stepAcc >= stride) {
       this.stepAcc = 0;
-      if (this.stance !== 'prone') sfxStep(surf, running);
+      if (this.stance !== 'prone' && !this.quiet) sfxStep(surf, running);
       if (surf === 'water') this.enemiesHear(this.x, this.y, 18, 'step');
       if (pl && PLANT[pl.k].tall) { sfxRustle(running); this.enemiesHear(this.x, this.y, running ? 16 : this.stance === 'prone' ? 4 : 9, 'step'); }
       if (running) cam.shake(110, 0.0028 * settings.shake);
-      this.bus.emit('step', { x: this.x, y: this.y, surface: surf, run: running });
+      if (!this.quiet) this.bus.emit('step', { x: this.x, y: this.y, surface: surf, run: running });
     }
 
     // --- brush: entering thick cover can flush birds (which everyone nearby hears and sees)
@@ -1109,7 +1156,8 @@ export class RaidScene extends Phaser.Scene {
     }
     this.drawCues();
     if (Math.floor(this.elapsed * 2) !== Math.floor((this.elapsed - dt) * 2)) this.map.reveal(this.x, this.y, Math.max(25, Math.min(60, this.cond.range * 1.4)));
-    this.map.draw(this.x, this.y, this.facing, this.elapsed);
+    this.map.draw(this.x, this.y, this.facing, this.elapsed); this.map.tick(dt);
+    if (this.stream.frame % 6 === 0) this.qolHud(speed, running);
     this.heatT += dt; if (this.heatT > 8 * 60) { this.heatT = 0; this.raiseHeat(1); }
 
     // --- effects + crosshair (the ADS lines close in as you steady)
@@ -1369,6 +1417,7 @@ export class RaidScene extends Phaser.Scene {
     const tr = traceShot(this.near((mx + vx0) / 2, (my + vy0) / 2, dist / 2 + 2), [{ id: 'player', x: vx0, y: vy0, r: this.stance === 'prone' ? 0.3 : 0.25, lowCover: this.stance !== 'stand' }], mx, my, ang, 80, def.pen);
     this.tracers.push({ x0: mx, y0: my, x1: mx + Math.cos(ang) * tr.end, y1: my + Math.sin(ang) * tr.end, t: 0.06, c: 0xffb070 });
     for (const ev of tr.events) this.impact(ev.x, ev.y, ev.m, ev.through, ang, ev.id);
+    this.lastHitFrom = [a.x, a.y, this.elapsed];
     if (tr.hit) this.takeHit(def.damage * def.pellets * this.falloff(def, dist) * tr.hit.energy * (def.pellets > 1 ? 0.55 : 0.78), `${f.role} · ${def.name}`);
     else if (Math.abs(-(vx0 - mx) * Math.sin(ang) + (vy0 - my) * Math.cos(ang)) < 1.2) { this.hitFlash = Math.min(0.5, this.hitFlash + 0.08); this.cameras.main.shake(60, 0.002 * settings.shake); }   // close miss: suppression
   }
@@ -1423,6 +1472,11 @@ export class RaidScene extends Phaser.Scene {
         g.fillStyle(0xffffff, 0.25).fillCircle(x * PPM, y * PPM, r * 1.7 * PPM); g.fillStyle(0xffffff, 0.9).fillCircle(x * PPM, y * PPM, r * PPM);
       }
     } else if (this.post.vision !== this.nv) this.post.setVision(this.nv);
+    // optional warning: a red pulse on an enemy you can see who's about to fire at you
+    if (settings.firePulse) for (const f of this.foes) {
+      const a = f.a; if (!a.alive || a.lv !== this.lv || a.state !== 'combat' || a.aware < 1 || a.reloadT > 0 || a.mag <= 0 || a.cool > 0.35 || !this.canSeePt(a.x, a.y)) continue;
+      const k = 0.5 + 0.5 * Math.sin(this.elapsed * 18); g.lineStyle(3, 0xe0483e, 0.5 + 0.4 * k).strokeCircle(a.x * PPM, a.y * PPM, (0.45 + 0.1 * k) * PPM);
+    }
     // laser: from the muzzle to the first thing it touches
     if (d.laser && this.laserOn && !this.clamb && this.gHeld < 0) {
       const mx = vx0 + Math.cos(this.facing) * 0.75, my = vy0 + Math.sin(this.facing) * 0.75;

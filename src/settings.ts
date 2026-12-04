@@ -5,7 +5,7 @@ export interface Settings {
   // audio
   master: number; music: number; sfx: number; exploreMusic: boolean;
   // gameplay
-  seenIntro: boolean; adsToggle: boolean; leanToggle: boolean; shake: number; hints: boolean;
+  seenIntro: boolean; adsToggle: boolean; leanToggle: boolean; shake: number; hints: boolean; sprintToggle: boolean; crouchHold: boolean; firePulse: boolean;
   // controls: action (its default key) → the key it's bound to now
   binds: Record<string, string>;
   // video / performance
@@ -24,7 +24,7 @@ export const PRESETS: Record<Exclude<Quality, 'custom'>, Partial<Settings>> = {
 };
 const defaults: Settings = {
   master: 1, music: 0.7, sfx: 0.8, exploreMusic: true,
-  seenIntro: false, adsToggle: false, leanToggle: false, shake: 1, hints: true,
+  seenIntro: false, adsToggle: false, leanToggle: false, shake: 1, hints: true, sprintToggle: false, crouchHold: false, firePulse: false,
   binds: {},
   quality: 'high', plants: 0.9, treeShadows: true, lightRes: 0.5, bloom: 0.45, fog: 0.6, grain: 0.25, grading: true, vignette: 0.35, wind: true, showFps: false,
   uiScale: 1, colorBlind: 'off', reduceFlash: false,
@@ -53,7 +53,7 @@ export function resetSettings() { const keep = settings.seenIntro; Object.assign
 export const ACTIONS: [string, string][] = [
   ['W', 'Move forward'], ['S', 'Move back'], ['A', 'Move left'], ['D', 'Move right'], ['SHIFT', 'Sprint'], ['C', 'Crouch'], ['Z', 'Prone'],
   ['Q', 'Lean left'], ['E', 'Lean right'], ['F', 'Interact · doors, loot, stairs, extract'], ['R', 'Reload'], ['X', 'Fire mode'], ['T', 'Check magazine'],
-  ['ONE', 'Primary weapon'], ['TWO', 'Sidearm'], ['G', 'Throw grenade (hold)'], ['B', 'Next grenade type'], ['L', 'Flashlight'], ['V', 'Melee · kick a locked door'], ['SPACE', 'Clamber over a low wall'], ['N', 'Night vision'], ['K', 'Weapon laser'],
+  ['ONE', 'Primary weapon'], ['TWO', 'Sidearm'], ['G', 'Throw grenade (hold)'], ['B', 'Next grenade type'], ['L', 'Flashlight'], ['V', 'Melee · kick a locked door'], ['ALT', 'Quiet walk (hold)'], ['SPACE', 'Clamber over a low wall'], ['N', 'Night vision'], ['K', 'Weapon laser'],
   ['FOUR', 'Bandage'], ['SEVEN', 'Painkillers'], ['TAB', 'Inventory'], ['M', 'Map'], ['H', 'Hide HUD'], ['BACKTICK', 'Debug overlay'],
 ];
 export const bound = (action: string) => settings.binds[action] ?? action;

@@ -336,3 +336,45 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 .nvtube.green { background: radial-gradient(circle at 50% 50%, transparent 0 34vmin, rgba(0,0,0,.55) 40vmin, #000 46vmin); }
 .nvtube.white { background: radial-gradient(ellipse 70vmax 52vmax at 50% 50%, transparent 0 60%, rgba(0,0,0,.6) 78%, #000 90%); }
 .nvtube.thermal { background: radial-gradient(circle at 50% 50%, transparent 0 40vmin, rgba(0,0,0,.7) 44vmin, #000 47vmin); }
+/* 0.6.5 item tooltip and right-click menu */
+.itip { position: fixed; left: 0; top: 0; z-index: 60; max-width: 300px; padding: 10px 12px; background: rgba(10, 11, 12, 0.94); border-left: 2px solid var(--acc); pointer-events: none; display: none; font-size: 12px; line-height: 1.4; }
+.itip.on { display: block; }
+.itip b { display: block; font: 600 17px var(--head); letter-spacing: 0.02em; }
+.itip small { display: block; color: var(--mut); font-size: 10px; letter-spacing: 0.12em; margin-bottom: 4px; }
+.itip small em { color: var(--acc); font-style: normal; }
+.itip span { display: block; color: var(--txt); }
+.itip p { margin: 6px 0 0; color: var(--mut); }
+.ictx { position: fixed; left: 0; top: 0; z-index: 61; display: none; flex-direction: column; min-width: 150px; background: rgba(10, 11, 12, 0.96); padding: 4px 0; }
+.ictx.on { display: flex; }
+.ictx button { all: unset; cursor: pointer; padding: 6px 14px; font: 500 15px var(--head); letter-spacing: 0.06em; color: var(--txt); }
+.ictx button:hover { background: rgba(232, 119, 46, 0.2); color: var(--acc); }
+.iv-slot { position: relative; }
+.iv-slot u.iv-val { position: absolute; right: 3px; top: 2px; font: 500 9px var(--head); text-decoration: none; color: var(--mut); letter-spacing: 0.04em; pointer-events: none; }
+.hub-tools { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 4px 0 10px; }
+.hub-tools a { cursor: pointer; font: 500 13px var(--head); letter-spacing: 0.1em; color: var(--mut); }
+.hub-tools a:hover { color: var(--acc); }
+.hub-search { all: unset; width: 170px; padding: 4px 8px; font: 13px var(--body); color: var(--txt); border-bottom: 1px solid rgba(236, 234, 228, 0.3); }
+.iv-slot.dim { opacity: 0.18; }
+.map-note { all: unset; position: fixed; display: none; z-index: 62; width: 200px; padding: 5px 8px; background: rgba(10, 11, 12, 0.95); border-left: 2px solid var(--acc); font: 13px var(--body); color: var(--txt); }
+.map-note.on { display: block; }
+/* 0.6.5 HUD: noise / seen meters, hit arc, compass pin, extract list, first-raid tips */
+.hud .sense { display: flex; gap: 14px; margin-top: 6px; font-size: 9px; letter-spacing: 0.18em; color: var(--mut); }
+.hud .sense span { display: flex; align-items: center; gap: 6px; }
+.hud .sense i { display: block; width: 52px; height: 3px; background: rgba(236, 234, 228, 0.16); }
+.hud .sense u { display: block; height: 100%; width: 0; background: var(--txt); transition: width 0.25s; }
+.hud .hitarc { position: absolute; left: 50%; top: 50%; width: 46vmin; height: 46vmin; border-radius: 50%; opacity: 0; pointer-events: none;
+  background: conic-gradient(from 60deg, transparent 0 0deg, rgba(224, 72, 62, 0.85) 0 60deg, transparent 60deg 360deg);
+  -webkit-mask: radial-gradient(circle, transparent 0 62%, #000 63% 68%, transparent 69%); mask: radial-gradient(circle, transparent 0 62%, #000 63% 68%, transparent 69%); }
+.hud .hitarc.on { animation: hitarc 1.3s ease-out; }
+@keyframes hitarc { 0% { opacity: 1; } 100% { opacity: 0; } }
+.hud .compass .cpin { position: absolute; top: 22px; width: 0; height: 0; margin-left: -6px; border: 6px solid transparent; border-top-color: var(--acc); display: none; }
+.hud .cpinlab { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); font: 500 12px var(--head); letter-spacing: 0.08em; color: var(--acc); display: none; }
+.hud .exlist { position: absolute; left: 26px; top: 26px; opacity: 0; transition: opacity 1s; font-size: 12px; }
+.hud .exlist.on { opacity: 1; }
+.hud .exlist h4 { margin: 0 0 6px; font: 600 13px var(--head); letter-spacing: 0.2em; color: var(--mut); }
+.hud .exlist div { display: flex; gap: 10px; align-items: baseline; margin: 2px 0; }
+.hud .exlist b { font: 500 16px var(--head); }
+.hud .exlist span { font-size: 10px; letter-spacing: 0.12em; color: var(--mut); }
+.hud .exlist em { font-style: normal; color: var(--acc); font-size: 11px; }
+.hud .tipbox { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); max-width: 560px; text-align: center; font-size: 14px; opacity: 0; transition: opacity 0.6s; }
+.hud .tipbox.on { opacity: 1; }
