@@ -26,7 +26,7 @@ export class Post {
     this.grain = document.createElement('canvas'); this.grain.width = 192; this.grain.height = 108; this.grain.className = 'grain';
     this.gctx = this.grain.getContext('2d')!; document.body.append(this.grain);
     this.fps = document.createElement('div'); this.fps.className = 'fpsc'; document.body.append(this.fps);
-    this.tube = document.createElement('div'); this.tube.className = 'nvtube'; document.body.append(this.tube);
+    this.tube = document.createElement('div'); this.tube.className = 'nvtube'; (document.getElementById('game') ?? document.body).append(this.tube);   // under the HUD
     this.apply();
   }
   apply() {

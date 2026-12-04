@@ -331,7 +331,7 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 .hud, .healthmenu, .screen.hub, .mapscr { zoom: var(--ui-scale, 1); }
 .sx-p, .sx-row small, .sx-row > b, .sx-close, .sx-row button, .sx-ch button { color: var(--mut); }
 /* 0.6.5 night vision: the tube you look through (green is narrow, white phosphor wider; thermal is the scope's edge) */
-.nvtube { position: fixed; inset: 0; z-index: 24; pointer-events: none; display: none; }
+.nvtube { position: absolute; inset: 0; z-index: 0; pointer-events: none; display: none; }
 .nvtube.on { display: block; }
 .nvtube.green { background: radial-gradient(circle at 50% 50%, transparent 0 34vmin, rgba(0,0,0,.55) 40vmin, #000 46vmin); }
 .nvtube.white { background: radial-gradient(ellipse 70vmax 52vmax at 50% 50%, transparent 0 60%, rgba(0,0,0,.6) 78%, #000 90%); }

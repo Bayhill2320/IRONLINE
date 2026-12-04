@@ -16,7 +16,7 @@ import { PRIMARIES, WeaponDef, WEAPONS } from '../data/weapons';
 import { Gun, SpreadCtx, Stance } from '../sim/weapon';
 import { clearSight, Material, Solid, Target, traceShot } from '../sim/ballistics';
 import { conditions, Conditions, Light, Weather, visibility, circleVisibility } from '../sim/vision';
-import { inRect, pointInPoly, Pt, Rect, wrapAngle } from '../sim/geom';
+import { inRect, pointInPoly, Pt, rayRect, Rect, wrapAngle } from '../sim/geom';
 import { LocalNav, Nav } from '../sim/nav';
 import { AI, Agent, AIWorld, armAgent, Busy, Fac, hear, makeAgent, makeSquad, NavLike, Role, Squad, think } from '../sim/ai';
 import { FAC_NAME, gunArt, hostile, MILITIA_LAST, MILITIA_WARN, rollMember } from './factions';
@@ -445,11 +445,11 @@ export class RaidScene extends Phaser.Scene {
     if (this.clamb || this.over || this.paused || this.hm.open || this.stance === 'prone' || this.using) return;
     const dir = Math.hypot(this.vx, this.vy) > 0.4 ? Math.atan2(this.vy, this.vx) : this.facing, ca = Math.cos(dir), sa = Math.sin(dir);
     const near = this.near(this.x, this.y, 4), low = near.filter((q) => q.m === 'low');
-    const tr = traceShot(low, [], this.x, this.y, dir, 1.1, 0);
-    if (!tr.events.length) return this.say('Nothing to climb here');
+    let t0 = Infinity; for (const q of low) { const h = rayRect(this.x, this.y, ca, sa, q.r); if (h && h[0] < 1.1 && h[1] > 0) t0 = Math.min(t0, Math.max(0, h[0])); }
+    if (t0 === Infinity) return this.say('Nothing to climb here');
     const inLow = (x: number, y: number) => low.some((q) => x > q.r[0] - 0.27 && x < q.r[2] + 0.27 && y > q.r[1] - 0.27 && y < q.r[3] + 0.27);
     let land = -1;
-    for (let t = tr.events[0].t + 0.1; t < tr.events[0].t + 2.2; t += 0.1) if (!inLow(this.x + ca * t, this.y + sa * t)) { land = t + 0.05; break; }
+    for (let t = t0 + 0.1; t < t0 + 2.2; t += 0.1) if (!inLow(this.x + ca * t, this.y + sa * t)) { land = t + 0.05; break; }
     if (land < 0) return this.say('Too wide to climb');
     const tall = traceShot(near.filter((q) => q.m !== 'low' && q.m !== 'foliage'), [], this.x, this.y, dir, land + 0.3, 0);
     const x1 = this.x + ca * land, y1 = this.y + sa * land;
@@ -1386,7 +1386,7 @@ export class RaidScene extends Phaser.Scene {
   }
   private drawLight(vx0: number, vy0: number) {
     const dark = this.light === 'night' || this.lv < 0, c = this.cond, half = (this.ads > 0.5 ? 38 : 55) * D2R, soft = 14 * D2R, torch = this.torch && c.torch > 0;
-    const nv = this.nv !== 'off', nvR = this.nv === 'white' ? 44 : 36, cr = nv ? Math.max(c.range, nvR) : c.range;
+    const nv = this.nv !== 'off' || this.thermal, nvR = this.nv === 'white' ? 44 : 36, cr = nv ? Math.max(c.range, nvR) : c.range;
     const beamRange = dark ? 24 : 16, beamHalf = 20 * D2R, reach = Math.max(cr, beamRange) + 2;
     const sol = this.nearView(vx0, vy0, reach), sm = this.smokes.length > 0;
     const smoke = (a: number, r: number) => (sm ? Math.min(r, smokeRange(this.smokes, vx0, vy0, a)) : r);
