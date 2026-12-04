@@ -27,7 +27,7 @@ export function menu(root: HTMLElement, opts: { music: boolean }): Promise<MenuC
     nav.innerHTML = items.map(([n, h, on], i) => `<button type="button" data-i="${i}" class="${i === 0 ? 'sel' : ''}${on ? '' : ' off'}"><span class="tick"></span><span class="lbl">${n}${h ? `<span class="hint">${h}</span>` : ''}</span></button>`).join('');
     const toast = el('div', 'toast');
     const radio = el('div', 'radio', `<b>RADIO · 17:20</b><span>${RUMOURS[Math.floor(Math.random() * RUMOURS.length)]}</span>`);
-    const foot = el('div', 'foot', '<span>SOLO · SLOT 1</span><span>BUILD 0.6.0</span><span>↑↓ ENTER · ESC back</span>');
+    const foot = el('div', 'foot', '<span>SOLO · SLOT 1</span><span>BUILD 0.6.5</span><span>↑↓ ENTER · ESC back</span>');
     s.append(bg, el('div', 'shade'), cv, lg, nav, radio, foot, toast);
     root.append(s);
     const fx = particles(cv, { ash: 0.35, embers: 0 });

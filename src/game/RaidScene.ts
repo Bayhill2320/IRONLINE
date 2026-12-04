@@ -72,7 +72,7 @@ export class RaidScene extends Phaser.Scene {
   // 0.6.5 mechanics
   private rounds: Round[] = []; private nv: 'off' | 'green' | 'white' = 'off'; private laserOn = true; private blocked = false;
   private meleeT = -1; private meleeHit = false; private meleeDef = { dmg: 14, time: 0.45, reach: 1.1 }; private clamb: { x0: number; y0: number; x1: number; y1: number; t: number } | null = null;
-  private pick: { d: Door; t: number } | null = null; private topG!: Phaser.GameObjects.Graphics; private thermal = false;
+  private pick: { d: Door; t: number } | null = null; private topG!: Phaser.GameObjects.Graphics; private shadeG!: Phaser.GameObjects.Graphics; private thermal = false; private sun: [number, number, number] = [0, 0, 0];
   // player state (metres, radians)
   private x = 0; private y = 0; private vx = 0; private vy = 0; private facing = 0; private aim = 0;
   private stance: Stance = 'stand'; private stanceT = 0; private lean = 0; private leanDir = 0; private ads = 0; private adsToggled = false;
@@ -157,6 +157,22 @@ export class RaidScene extends Phaser.Scene {
     this.windows = L.windows.map((w) => ({ ...w }));
     this.doors = L.doors.map((d) => { const a = (d.start === 'open' ? d.open : d.closed) * D2R; return { id: d.id, hx: d.hinge[0], hy: d.hinge[1], len: d.len, closed: d.closed * D2R, open: d.open * D2R, ang: a, target: a, lv: d.lv ?? 0, locked: d.start !== 'open' && lockHash(d.id + this.light) < 0.2 }; });
     this.roofs = L.buildings.map((b) => ({ inside: b.bounds }));
+    // 0.6.5 proper shadows: every building throws one away from the sun (long at dusk, soft when overcast, none at night)
+    {
+      const len = this.light === 'day' ? 0.42 : this.light === 'dusk' ? 0.95 : 0, soft = this.cond.rain || this.weather === 'overcast' || this.weather === 'fog' ? 0.5 : 1;
+      this.sun = [0.56 * len, 0.83 * len, (this.light === 'day' ? 0.3 : 0.22) * soft];
+      if (len > 0) {
+        const g = this.add.graphics().setDepth(8.9);
+        for (const b of L.buildings) {
+          const storeys = b.floors.filter((f) => (f.lv ?? 0) > 0).length + 1, h = /elevator|head house/i.test(b.name) ? 32 : storeys * 3.1 + 1.6;
+          const [x0, y0, x1, y1] = b.bounds;
+          for (const [k, a] of [[1.12, 0.45], [1, 1]] as [number, number][]) {          // a soft outer edge, then the core
+            const dx = this.sun[0] * h * k * PPM, dy = this.sun[1] * h * k * PPM, X0 = x0 * PPM, Y0 = y0 * PPM, X1 = x1 * PPM, Y1 = y1 * PPM;
+            g.fillStyle(0x0a0c10, this.sun[2] * a).beginPath(); g.moveTo(X0, Y0); g.lineTo(X1, Y0); g.lineTo(X1 + dx, Y0 + dy); g.lineTo(X1 + dx, Y1 + dy); g.lineTo(X0 + dx, Y1 + dy); g.lineTo(X0, Y1); g.closePath(); g.fillPath();
+          }
+        }
+      }
+    }
     this.rebuildSolids(true);
     this.ground = new Ground(L);
     this.stream = new Streamer(this, L, this.ground, new URL(import.meta.env.BASE_URL + 'assets/', location.href).href);   // absolute: the worker lives in a different folder
@@ -196,6 +212,7 @@ export class RaidScene extends Phaser.Scene {
     this.fxg = this.add.graphics().setDepth(12);
     this.smokeG = this.add.graphics().setDepth(23);
     this.topG = this.add.graphics().setDepth(31);   // above the light map: laser, thermal glow
+    this.shadeG = this.add.graphics().setDepth(10.6);   // soft drop shadows under people
     this.dbgG = this.add.graphics().setDepth(40);
     const cam = this.cameras.main; cam.setBounds(0, 0, L.w * PPM, L.h * PPM); cam.setBackgroundColor('#000');
     cam.setZoom(this.zoomFor()); setLightRes(settings.lightRes); this.lit = new Lighting(this, this.cond);
@@ -1163,6 +1180,13 @@ export class RaidScene extends Phaser.Scene {
     // --- effects + crosshair (the ADS lines close in as you steady)
     this.drawEffects(dt, vx0, vy0);
     this.drawTop(vx0, vy0);
+    { const g = this.shadeG; g.clear(); const [sx, sy, sa] = this.sun;
+      if (sa > 0) {
+        const one = (x: number, y: number, prone: boolean) => { g.fillStyle(0x000000, sa * 0.9).fillEllipse((x + sx * 1.2) * PPM, (y + sy * 1.2) * PPM, (prone ? 1.5 : 0.62) * PPM, (prone ? 0.5 : 0.42) * PPM); };
+        if (this.lv === 0) one(vx0, vy0, this.stance === 'prone');
+        for (const f of this.foes) if (f.a.alive && !f.gone && f.a.lv === 0 && this.lv === 0 && Math.abs(f.a.x - vx0) < 40 && Math.abs(f.a.y - vy0) < 30 && this.canSeePt(f.a.x, f.a.y)) one(f.a.x, f.a.y, false);
+      } }
+    this.post.feel(this.ads, this.hurtLevel());
     const sc = this.spreadCtx(), now = g.spread(sc), best = g.spread({ ...sc, ads: 1, speed: 0, running: false }) - g.bloom * 0.55;
     this.xh.set(p.x, p.y, (now - best) / Math.max(0.15, best * 2.5), this.ads > 0.6, !this.hm.open);
     // --- HUD

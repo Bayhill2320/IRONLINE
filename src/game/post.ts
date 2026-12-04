@@ -9,7 +9,7 @@ export class Post {
   private bloom: (Ctl & { blend: { amount: number } }) | null = null; private grade: Ctl | null = null; private vig: (Ctl & { strength: number; radius: number }) | null = null;
   private fog: Phaser.GameObjects.TileSprite; private fog2: Phaser.GameObjects.TileSprite; private grain: HTMLCanvasElement; private gctx: CanvasRenderingContext2D; private gT = 0; private t = 0;
   private fps: HTMLDivElement; private nvm: Ctl & { colorMatrix: any } | null = null; private tube: HTMLDivElement;
-  vision: 'off' | 'green' | 'white' | 'thermal' = 'off';
+  vision: 'off' | 'green' | 'white' | 'thermal' = 'off'; private pain: (Ctl & { x: number; y: number; strength: number }) | null = null; private painCm: (Ctl & { colorMatrix: any }) | null = null;
   constructor(private scene: Phaser.Scene, private haze: number) {
     const cam = scene.cameras.main as Phaser.Cameras.Scene2D.Camera & { filters?: { external: any } };
     try {
@@ -18,6 +18,7 @@ export class Post {
       const cm = ext.addColorMatrix(); cm.colorMatrix.saturate(-0.14); cm.colorMatrix.contrast(0.08, true); cm.colorMatrix.brightness(1.02, true); this.grade = cm;
       this.vig = ext.addVignette(0.5, 0.5, 0.75, 0.35, 0x050607);
       this.nvm = ext.addColorMatrix(); this.nvm!.active = false;
+      this.painCm = ext.addColorMatrix(); this.painCm!.active = false; this.pain = ext.addBlur(0, 1, 1, 0); this.pain!.active = false;
     } catch { /* filters unavailable (very old GPU): carry on without them */ }
     // fog: two layers of soft noise sliding past each other, under the light map so it only shows where you can see
     if (!scene.textures.exists('fognoise')) scene.textures.addCanvas('fognoise', fogNoise(256));
@@ -53,6 +54,16 @@ export class Post {
     }
     this.tube.className = `nvtube ${v === 'off' ? '' : 'on ' + v}`;
     this.apply();
+  }
+  /**
+   * 0.6.5 feel: aiming narrows your focus (a tighter vignette); badly hurt, the picture blurs and loses colour.
+   * Called every frame with ads 0..1 and hurt 0..1.
+   */
+  feel(ads: number, hurt: number) {
+    if (this.vig && settings.vignette > 0.01 && this.vision === 'off') { this.vig.strength = settings.vignette + ads * 0.25; this.vig.radius = 0.75 - ads * 0.12; }
+    const h = Math.max(0, hurt - 0.45) / 0.55;
+    if (this.pain) { this.pain.active = h > 0.02 && !settings.reduceFlash; this.pain.strength = h * 1.2; this.pain.x = this.pain.y = 1 + h; }
+    if (this.painCm) { this.painCm.active = h > 0.02; if (h > 0.02) { this.painCm.colorMatrix.reset(); this.painCm.colorMatrix.saturate(-0.6 * h); } }
   }
   update(dt: number, wind: number) {
     this.t += dt; const cam = this.scene.cameras.main, v = cam.worldView;
