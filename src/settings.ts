@@ -6,6 +6,7 @@ export interface Settings {
   master: number; music: number; sfx: number; exploreMusic: boolean;
   // gameplay
   seenIntro: boolean; adsToggle: boolean; leanToggle: boolean; shake: number; hints: boolean; sprintToggle: boolean; crouchHold: boolean; firePulse: boolean;
+  difficulty: 'easy' | 'normal' | 'hard';   // enemy accuracy and how fast they spot you
   // controls: action (its default key) → the key it's bound to now
   binds: Record<string, string>;
   // video / performance
@@ -24,7 +25,7 @@ export const PRESETS: Record<Exclude<Quality, 'custom'>, Partial<Settings>> = {
 };
 const defaults: Settings = {
   master: 1, music: 0.7, sfx: 0.8, exploreMusic: true,
-  seenIntro: false, adsToggle: false, leanToggle: false, shake: 1, hints: true, sprintToggle: false, crouchHold: false, firePulse: false,
+  seenIntro: false, adsToggle: false, leanToggle: false, shake: 1, hints: true, sprintToggle: false, crouchHold: false, firePulse: false, difficulty: 'normal',
   binds: {},
   quality: 'high', plants: 0.9, treeShadows: true, lightRes: 0.5, bloom: 0.45, fog: 0.6, grain: 0.25, grading: true, vignette: 0.35, wind: true, showFps: false,
   uiScale: 1, colorBlind: 'off', reduceFlash: false,

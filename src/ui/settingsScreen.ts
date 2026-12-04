@@ -26,6 +26,7 @@ export function openSettings(local: SaveHooks = {}, start: Tab = 'gameplay'): Pr
     const views: Record<Tab, () => string> = {
       gameplay: () => `<h3>AIMING & MOVEMENT</h3>${toggle('adsToggle', 'Aim down sights (right mouse)', 'TOGGLE', 'HOLD')}${toggle('leanToggle', 'Lean (Q / E)', 'TOGGLE', 'HOLD')}${toggle('sprintToggle', 'Sprint (Shift)', 'TOGGLE', 'HOLD')}${toggle('crouchHold', 'Crouch (C)', 'HOLD', 'TOGGLE')}
         ${toggle('firePulse', '"About to fire" warning', 'ON', 'OFF', 'A red pulse on an enemy you can see who is about to shoot')}
+        <h3>ENEMIES</h3>${choice('difficulty', 'Difficulty', [['easy', 'EASY'], ['normal', 'NORMAL'], ['hard', 'HARD']], 'How well enemies shoot and how fast they spot you')}
         <h3>FEEL</h3>${slider('shake', 'Screen shake')}${toggle('hints', 'Prompts and hints', 'SHOWN', 'HIDDEN', 'F · Door, F · Extract and similar')}
         <h3>STORY</h3><div class="sx-row"><span>Opening crawl</span><button type="button" data-a="intro">WATCH AGAIN</button></div>`,
       controls: () => `<h3>KEYBOARD</h3><p class="sx-p">Click a key, then press the new one. Esc cancels. Left mouse fires, right mouse aims, Esc pauses.</p>

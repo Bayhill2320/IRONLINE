@@ -40,7 +40,7 @@ export function sell(p: Profile, idx: number, to: Trader): number {
 
 // --------------------------------------------------------------------- loot tables
 export type LootKind = 'register' | 'drawer' | 'shelf_hw' | 'store_hw' | 'shelf_drug' | 'back_drug' | 'trunk' | 'dumpster' | 'body'
-  | 'safe' | 'shelf' | 'deposit' | 'wardrobe' | 'pantry' | 'military' | 'fuel';
+  | 'safe' | 'shelf' | 'deposit' | 'wardrobe' | 'pantry' | 'military' | 'fuel' | 'locked';
 const T: Record<LootKind, { rolls: [number, number]; table: [string, number, [number, number]][] }> = {
   register: { rolls: [1, 2], table: [['cash', 5, [40, 260]], ['v_cigs', 2, [1, 3]], ['v_ring', 1, [1, 1]]] },
   drawer: { rolls: [1, 3], table: [['v_phone', 3, [1, 1]], ['v_watch', 2, [1, 1]], ['bandage', 3, [1, 2]], ['cash', 3, [20, 120]], ['a9', 2, [8, 24]], ['v_cigs', 2, [1, 2]], ['painkillers', 1, [4, 4]]] },
@@ -59,6 +59,9 @@ const T: Record<LootKind, { rolls: [number, number]; table: [string, number, [nu
   pantry: { rolls: [0, 2], table: [['v_whiskey', 2, [1, 1]], ['v_cigs', 2, [1, 2]], ['painkillers', 1, [4, 4]], ['bandage', 1, [1, 1]]] },
   military: { rolls: [1, 3], table: [['a762', 5, [20, 60]], ['a556', 3, [20, 60]], ['frag', 2, [1, 1]], ['smoke', 1, [1, 1]], ['bandage', 2, [1, 2]], ['tourniquet', 1, [1, 1]], ['v_intel', 2, [1, 1]], ['v_radio', 1, [1, 1]], ['ar_carrier', 1, [1, 1]], ['h_steel', 1, [1, 1]]] },
   fuel: { rolls: [1, 2], table: [['t_fuel', 5, [1, 1]], ['t_plugs', 2, [1, 2]], ['v_tools', 1, [1, 1]]] },
+  // 0.6.8: whatever someone thought was worth locking a door over
+  locked: { rolls: [2, 4], table: [['cash', 5, [250, 1200]], ['v_ring', 3, [1, 2]], ['v_watch', 3, [1, 1]], ['v_intel', 3, [1, 1]], ['surgical', 2, [1, 1]], ['a556', 2, [30, 60]],
+    ['a762', 2, [30, 60]], ['frag', 2, [1, 2]], ['o_holo', 1, [1, 1]], ['o_lpvo', 1, [1, 1]], ['m_supp', 1, [1, 1]], ['x_laser', 1, [1, 1]], ['nv_g2', 1, [1, 1]], ['lockpick', 1, [1, 1]]] },
 };
 export function rollLoot(kind: LootKind, seed: number): Stack[] {
   const r = makeRng(seed), t = T[kind], n = t.rolls[0] + Math.floor(r() * (t.rolls[1] - t.rolls[0] + 1)), out: Stack[] = [];
